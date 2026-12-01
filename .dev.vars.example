@@ -1,0 +1,8 @@
+# Local-only settings for `npm run dev`. Copy to .dev.vars (which is gitignored).
+
+# Admins: comma-separated emails that may manage every persona.
+ADMIN_EMAILS=you@example.com
+
+# Lets you use the admin API locally without Cloudflare Access.
+# Honored ONLY for requests to localhost/127.0.0.1, and never set in production.
+DEV_AUTH_EMAIL=you@example.com

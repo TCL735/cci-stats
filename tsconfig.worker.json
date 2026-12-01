@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.worker.tsbuildinfo",
+    "lib": ["ES2024"],
+    // Workers runtime types come from worker-configuration.d.ts (`npm run cf-typegen`).
+    // Node types are for the API tests, which run in Node against a local D1 database.
+    "types": ["node"]
+  },
+  "include": ["worker", "shared", "worker-configuration.d.ts"]
+}

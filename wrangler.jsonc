@@ -1,0 +1,47 @@
+// Cloudflare Worker configuration. Docs: https://developers.cloudflare.com/workers/wrangler/configuration/
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cci-stats",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-23",
+  "observability": { "enabled": true },
+
+  // The React app's static files are served straight from Cloudflare's edge (free and
+  // unmetered). Only /api/* requests run the Worker; any other path falls back to
+  // index.html so client-side routes like /ten-ton/2025 work on refresh.
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cci-stats",
+      // Replace with the id printed by `npx wrangler d1 create cci-stats` (README → Deploying).
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Serve production only from the custom domain. No *.workers.dev or preview URLs,
+  // so there is no second hostname that skips Cloudflare Access.
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "cci.vegas", "custom_domain": true }],
+
+  "vars": {
+    // Cloudflare Access settings for the admin API (README → Admin access).
+    // While these are empty the admin API rejects every request (fails closed).
+    "ACCESS_TEAM_DOMAIN": "",
+    "ACCESS_AUD": "",
+    // Local development only (set it in .dev.vars). Lets you use the admin API on
+    // localhost without Access. Leave empty here; it is ignored for non-localhost hosts.
+    "DEV_AUTH_EMAIL": ""
+  },
+
+  // Secrets are never committed. Production: `npx wrangler secret put ADMIN_EMAILS`.
+  // Local dev: .dev.vars (see .dev.vars.example).
+  //   ADMIN_EMAILS  comma-separated emails that may manage every persona
+  "secrets": { "required": ["ADMIN_EMAILS"] }
+}
