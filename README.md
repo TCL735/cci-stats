@@ -150,9 +150,12 @@ cloudflared access curl https://cci.vegas/api/admin/me
 5. **GitHub.** Add repository secrets `CLOUDFLARE_API_TOKEN` (create it from the "Edit
    Cloudflare Workers" template and add _D1: Edit_) and `CLOUDFLARE_ACCOUNT_ID`. Then
    set the repository variable `DEPLOY_ENABLED` to `true`.
-6. **Monitoring.** Add a free uptime monitor (for example UptimeRobot) on
-   `https://cci.vegas/api/health`. The site went down before because the domain lapsed
-   unnoticed.
+6. **Analytics.** Cloudflare Web Analytics (cookie-free visitor stats) is on with automatic
+   setup. Cloudflare injects its beacon script, and `public/_headers` allows it. Stats are in
+   the dashboard under _Analytics & Logs → Web Analytics_.
+7. **Monitoring (optional).** An uptime monitor such as UptimeRobot's free plan, pointed at
+   `https://cci.vegas/api/health`, emails you when the site goes down. Analytics doesn't
+   alert anyone; the old site's outage went unnoticed because nothing was watching.
 
 ### Every deploy
 
@@ -167,6 +170,7 @@ Merge to `main`. CI checks everything, applies new migrations, and deploys.
 | API requests                         | Free up to 100,000/day                                                                     |
 | D1 database                          | Free up to 5M rows read and 100k written per day, 500 MB. The edge cache keeps reads tiny. |
 | Cloudflare Access                    | Free up to 50 people                                                                       |
+| Cloudflare Web Analytics             | Free                                                                                       |
 | DNS, TLS certificates, redirect rule | Free                                                                                       |
 | `cci.vegas` domain                   | Renewed yearly at DreamHost                                                                |
 
@@ -179,7 +183,8 @@ If usage ever outgrows the free plan, Workers Paid is about $5/month.
   No `*.workers.dev` or preview URLs exist that could bypass it.
 - All SQL uses bound parameters. Input is validated with Zod (lengths, real dates, whole cents).
   Writes require `Content-Type: application/json`, which blocks cross-site form posts.
-- Strict Content-Security-Policy: no inline or third-party scripts. User text is never inserted
+- Strict Content-Security-Policy: no inline scripts, and the only third-party script is
+  Cloudflare's own Web Analytics beacon (see `public/_headers`). User text is never inserted
   as HTML (the chart tooltip escapes it).
 - GitHub Actions are pinned to commit SHAs. npm 11's `allowScripts` (in `package.json`) lists
   the only packages allowed to run install scripts. Approve new versions with
