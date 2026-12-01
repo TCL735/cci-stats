@@ -18,8 +18,8 @@
     {
       "binding": "DB",
       "database_name": "cci-stats",
-      // Replace with the id printed by `npx wrangler d1 create cci-stats` (README → Deploying).
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // Production database (created with `npx wrangler d1 create cci-stats --location wnam`).
+      "database_id": "16b96bf9-c7dd-48be-bda5-6deca4144caf",
       "migrations_dir": "migrations"
     }
   ],
