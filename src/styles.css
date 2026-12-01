@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+/* The CCI palette: Tron-style neon on black. Colors used by the chart (canvas) are mirrored
+   in src/theme.ts; keep the two in sync. */
+@theme {
+  --color-gold: #c48125;
+  --color-win: #39ff14;
+  --color-loss: #ff10f0;
+  --color-muted: #c5c5c5;
+  --color-line: #3b3b3b;
+  --color-panel: #121212;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: black;
+    color: var(--color-muted);
+  }
+
+  body {
+    min-height: 100dvh;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 2px;
+  }
+}

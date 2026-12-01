@@ -1,0 +1,32 @@
+import type { Outcome } from "../shared/money";
+
+/** Raw colors for canvas drawing (ECharts). Mirrors the @theme tokens in styles.css. */
+export const colors = {
+  gold: "#c48125",
+  win: "#39ff14",
+  loss: "#ff10f0",
+  muted: "#c5c5c5",
+  line: "#3b3b3b",
+  panel: "#121212",
+} as const;
+
+export const outcomeColor: Record<Outcome, string> = {
+  win: colors.win,
+  loss: colors.loss,
+  even: colors.muted,
+};
+
+/** Tailwind text classes per outcome. Written out in full so Tailwind can find them. */
+export const outcomeText: Record<Outcome, string> = {
+  win: "text-win",
+  loss: "text-loss",
+  even: "text-muted",
+};
+
+export const links = {
+  casinoTears: "https://www.casinotears.vegas/",
+  podcast: "https://www.casinotears.com/subscribe/",
+  instagram: "https://www.instagram.com/casinotearspodcast/",
+  merch: "https://www.casinotears.vegas/3mg/",
+  email: "mailto:noseven@casinotears.com",
+} as const;

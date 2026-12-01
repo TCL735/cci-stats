@@ -1,46 +1,186 @@
-# Getting Started with Create React App
+# CCI.Vegas: Color Comin' In
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+Honest, session-by-session Craps win/loss tracking for [Casino Tears](https://www.casinotears.vegas/).
+Each **persona** (a person, or one of someone's alter egos) has a public page per season with a
+running win/loss chart in neon green and pink, season stats, and every session logged.
 
-## Available Scripts
+Live at **https://cci.vegas**.
 
-In the project directory, you can run:
+## How it fits together
 
-### `npm start`
+```
+ Browser ──► cci.vegas (Cloudflare)
+              ├── /*            React app (static files, served free from Cloudflare's edge)
+              └── /api/*        Cloudflare Worker (worker/)
+                    ├── public:  read-only, edge-cached, returns only public data
+                    ├── admin:   create/edit/delete, behind Cloudflare Access sign-in
+                    └── D1 database (SQLite): personas, sessions, venues
+```
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in the browser.
+| Piece        | Choice                                                                    |
+| ------------ | ------------------------------------------------------------------------- |
+| Frontend     | React 19, TypeScript 7, Vite 8, Tailwind CSS 4, React Router 8, ECharts 6 |
+| API          | Cloudflare Worker with [Hono](https://hono.dev)                           |
+| Database     | Cloudflare D1 (SQLite), plain SQL migrations in `migrations/`             |
+| Validation   | Zod schemas in `shared/schema.ts`, used by both the API and the frontend  |
+| Sign-in      | Cloudflare Access (one-time code by email). The app stores no passwords.  |
+| Tests / lint | Vitest, Testing Library, Biome                                            |
+| Hosting cost | $0 on Cloudflare's free plan (see [Costs](#costs))                        |
 
-The page will reload if you make edits.\
-You will also see any lint errors in the console.
+## Project layout
 
-### `npm test`
+```
+shared/       Code used by both sides: API schemas, money/date helpers, season math
+worker/       The API: routes/, db/ (SQL queries), auth.ts, cache.ts, test/
+src/          The React app: pages/, features/season/ (chart, table, summary), components/
+migrations/   Database schema and data changes, applied in order
+public/       Static files: icons, images, _headers (security headers)
+```
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+## Working on it locally
 
-### `npm run build`
+Requires Node 24 (`nvm use`). Node 24 ships npm 11, which this repo uses.
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+```sh
+npm ci
+cp .dev.vars.example .dev.vars     # local admin settings; never committed
+npm run db:migrate:local           # creates a local database with the 2024–2025 data
+npm run dev                        # http://localhost:5173: app and API together
+```
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+`npm run dev` runs the API inside the real Workers runtime against the local database.
+On localhost, `DEV_AUTH_EMAIL` in `.dev.vars` signs you into the admin API without Cloudflare
+Access.
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+| Script               | What it does                                                               |
+| -------------------- | -------------------------------------------------------------------------- |
+| `npm run check`      | Everything CI runs: type-check, lint, tests, build                         |
+| `npm test`           | Unit, component and API tests (the API tests use a real local D1 database) |
+| `npm run lint:fix`   | Format and fix lint issues                                                 |
+| `npm run preview`    | Production build served locally, with production headers                   |
+| `npm run cf-typegen` | Regenerate `worker-configuration.d.ts` after changing `wrangler.jsonc`     |
 
-### `npm run eject`
+**Changing the database:** add a new file `migrations/000N_description.sql` (never edit an
+applied one), then run `npm run db:migrate:local`. CI applies it to production before
+deploying.
 
-**Note: this is a one-way operation. Once you `eject`, you can’t go back!**
+## Data model
 
-If you aren’t satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+- **personas**: who is tracked. `slug` is the URL (`cci.vegas/ten-ton`).
+- **persona_managers**: which emails may manage a persona. A person can manage their own
+  persona, or one person can manage several alter egos. Admins (`ADMIN_EMAILS`) manage everything.
+- **venues**: casinos and their rewards programs.
+- **sessions**: one sitting: date, venue, game, buy-in, color-up and optional details (feature
+  bet, hours, crew, dealer and floor grades, bonus, notes). Win/loss is always computed as
+  color-up minus buy-in. A **trip** is all of a persona's sessions on one date.
+- Money is stored as integer cents. Dates are `YYYY-MM-DD`.
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you’re on your own.
+### Visibility (what the public sees)
 
-You don’t have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn’t feel obligated to use this feature. However we understand that this tool wouldn’t be useful if you couldn’t customize it when you are ready for it.
+Everything is public by default, and hiding is a data change, never a code change:
 
-## Learn More
+| To hide…                | Set                                       |
+| ----------------------- | ----------------------------------------- |
+| a whole persona         | `personas.is_public = 0`                  |
+| one season of a persona | a row in `hidden_seasons` (persona, year) |
+| a single session        | `sessions.is_public = 0`                  |
 
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
+The public API filters all of these in SQL, so hidden data never leaves the database.
+The site shows whatever the public API returns.
 
-To learn React, check out the [React documentation](https://reactjs.org/).
+## API
+
+Public (cached at the edge; any change to the data refreshes the cache immediately):
+
+```
+GET /api/personas                         public personas with per-season totals
+GET /api/personas/:slug                   one persona
+GET /api/personas/:slug/seasons/:year     a season's sessions
+GET /api/health
+```
+
+Admin (requires Cloudflare Access sign-in; JSON bodies; managers may only touch their personas):
+
+```
+GET    /api/admin/me
+GET    /api/admin/personas                     POST (admin)
+GET    /api/admin/personas/:id                 PATCH, DELETE (admin; only if it has no sessions)
+PUT    /api/admin/personas/:id/managers        (admin) { "emails": [...] }
+PUT    /api/admin/personas/:id/seasons/:year/visibility   { "isPublic": false }
+GET    /api/admin/personas/:id/sessions?year=  POST one session
+POST   /api/admin/personas/:id/sessions/import { "sessions": [...] } up to 500, all-or-nothing
+GET    /api/admin/sessions/:id                 PATCH, DELETE
+GET    /api/admin/venues                       POST, PATCH /:id (admin)
+```
+
+Request and response shapes are the Zod schemas in [`shared/schema.ts`](shared/schema.ts).
+Example session: `{ "date": "2025-03-10", "venue": "Palms", "game": "$15 Craps",
+"buyInCents": 700000, "colorUpCents": 1823000, "notes": "shot 5x" }`. Unknown venues are
+added automatically.
+
+From a terminal, sign in with [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
+and call the admin API as yourself:
+
+```sh
+cloudflared access login https://cci.vegas
+cloudflared access curl https://cci.vegas/api/admin/me
+```
+
+## Deploying
+
+### One-time setup
+
+1. **Domain.** `cci.vegas` is registered at DreamHost by the site owner. Its nameservers
+   must point to our Cloudflare account. Cloudflare's free plan needs that to serve the app
+   on the bare domain. Ask DreamHost to turn off DNSSEC for the domain and to keep
+   auto-renew and the registrar lock on.
+2. **Cloudflare account.** Create one, choose _Add a domain_, enter `cci.vegas` and pick the
+   _Free_ plan. Send the two assigned nameservers to whoever manages the DreamHost account.
+   Then:
+   - Add a `www` record (proxied, `AAAA` `100::`), and a _Redirect Rule_ sending `www.cci.vegas/*`
+     to `https://cci.vegas/${1}` (301).
+3. **Database.** `npx wrangler login`, then `npx wrangler d1 create cci-stats` and put the
+   printed `database_id` into `wrangler.jsonc`.
+4. **Admin sign-in (Cloudflare Access)**, Zero Trust dashboard, free for up to 50 people:
+   - Create a _self-hosted application_ for `cci.vegas/api/admin` with a policy that
+     allows the admins' and managers' emails, using the one-time PIN login method.
+   - Put the team domain (`<team>.cloudflareaccess.com`) and the application's _AUD tag_
+     into `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in `wrangler.jsonc`.
+   - `npx wrangler secret put ADMIN_EMAILS` (comma-separated).
+5. **GitHub.** Add repository secrets `CLOUDFLARE_API_TOKEN` (create it from the "Edit
+   Cloudflare Workers" template and add _D1: Edit_) and `CLOUDFLARE_ACCOUNT_ID`. Then
+   set the repository variable `DEPLOY_ENABLED` to `true`.
+6. **Monitoring.** Add a free uptime monitor (for example UptimeRobot) on
+   `https://cci.vegas/api/health`. The site went down before because the domain lapsed
+   unnoticed.
+
+### Every deploy
+
+Merge to `main`. CI checks everything, applies new migrations, and deploys.
+`npm run deploy` does the same from a laptop (without migrations).
+
+## Costs
+
+| Item                                 | Cost                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Static site requests                 | Free and unlimited (Workers static assets)                                                 |
+| API requests                         | Free up to 100,000/day                                                                     |
+| D1 database                          | Free up to 5M rows read and 100k written per day, 500 MB. The edge cache keeps reads tiny. |
+| Cloudflare Access                    | Free up to 50 people                                                                       |
+| DNS, TLS certificates, redirect rule | Free                                                                                       |
+| `cci.vegas` domain                   | Renewed yearly at DreamHost                                                                |
+
+If usage ever outgrows the free plan, Workers Paid is about $5/month.
+
+## Security notes
+
+- Admin API: Cloudflare Access in front; the Worker also verifies the Access token itself
+  (signature, issuer, audience, expiry) and fails closed if Access isn't configured.
+  No `*.workers.dev` or preview URLs exist that could bypass it.
+- All SQL uses bound parameters. Input is validated with Zod (lengths, real dates, whole cents).
+  Writes require `Content-Type: application/json`, which blocks cross-site form posts.
+- Strict Content-Security-Policy: no inline or third-party scripts. User text is never inserted
+  as HTML (the chart tooltip escapes it).
+- GitHub Actions are pinned to commit SHAs. npm 11's `allowScripts` (in `package.json`) lists
+  the only packages allowed to run install scripts. Approve new versions with
+  `npm install-scripts approve <pkg>` after a dependency update.
