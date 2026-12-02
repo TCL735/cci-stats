@@ -1,6 +1,8 @@
-// Builds the ECharts configuration for a season's running win/loss line. Pure, so it's
-// easy to test. Each segment of the line is colored by the trip it leads into: neon green
-// for a winning trip, neon pink for a losing one.
+// Builds the ECharts configuration for a season's running win/loss lines: one line per
+// persona, all drawn on one date axis. Pure, so it's easy to test. Each segment of a line
+// is colored by the trip it leads into, using that line's palette (by default neon green
+// for a winning trip, neon pink for a losing one). All lines draw in together, in step by
+// date, like a race.
 import type { LineSeriesOption } from "echarts/charts";
 import type {
   GridComponentOption,
@@ -11,8 +13,8 @@ import type { ComposeOption } from "echarts/core";
 import { formatDate } from "../../../shared/dates";
 import { formatMoney, netCents, outcomeOf } from "../../../shared/money";
 import type { Session } from "../../../shared/schema";
-import { cumulativeSeries, type Trip } from "../../../shared/stats";
-import { colors, outcomeColor, outcomeText } from "../../theme";
+import { cumulativeSeries, type SeasonPoint, type Trip } from "../../../shared/stats";
+import { colors, defaultLinePalette, type LinePalette, outcomeText } from "../../theme";
 
 export type ChartOption = ComposeOption<
   LineSeriesOption | GridComponentOption | TooltipComponentOption | VisualMapComponentOption
@@ -20,7 +22,19 @@ export type ChartOption = ComposeOption<
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** The line draws itself left to right, trip by trip, at the original site's pace... */
+/** One persona's season on the chart. */
+export interface ChartLine {
+  /** Shown in the tooltip when the chart has more than one line. */
+  name: string;
+  trips: Trip<Session>[];
+  /** Colors for winning and losing trips. Defaults to neon green and neon pink. */
+  palette?: LinePalette;
+}
+
+/**
+ * The lines draw themselves left to right at the original site's pace: this long for each
+ * day anyone played (one persona's trip, or several personas' trips on the same day)...
+ */
 export const DRAW_MS_PER_TRIP = 200;
 /** ...but never for longer than this, so a long season doesn't keep anyone waiting. */
 export const MAX_DRAW_MS = 12_000;
@@ -45,13 +59,17 @@ function money(cents: number): string {
   return `<span class="${outcomeText[outcomeOf(cents)]}">${formatMoney(cents, { signed: true })}</span>`;
 }
 
-/** Tooltip HTML. Every piece of user-entered data is escaped before it's inserted. */
-export function tooltipHtml(trip: Trip<Session>, cumulativeCents: number): string {
+/**
+ * Tooltip HTML for one trip. `name` labels whose trip it is when the chart has several lines.
+ * Every piece of user-entered data is escaped before it's inserted.
+ */
+export function tooltipHtml(trip: Trip<Session>, cumulativeCents: number, name?: string): string {
   const venues = trip.sessions
     .map((s) => `<li>${escapeHtml(s.venue)} ${money(netCents(s))}</li>`)
     .join("");
   return [
     `<div class="space-y-1 text-sm text-muted">`,
+    name ? `<div class="font-bold text-white">${escapeHtml(name)}</div>` : "",
     `<div class="font-bold text-gold">${formatDate(trip.date, "long")}</div>`,
     `<div>Trip: ${money(trip.netCents)}</div>`,
     `<div>Season: ${money(cumulativeCents)}</div>`,
@@ -60,29 +78,65 @@ export function tooltipHtml(trip: Trip<Session>, cumulativeCents: number): strin
   ].join("");
 }
 
+/** Colors each segment of one line by the trip it leads into. Targets that line only. */
+function segmentColors(
+  seriesIndex: number,
+  points: SeasonPoint<Session>[],
+  times: number[],
+  palette: LinePalette,
+): VisualMapComponentOption {
+  const color = { ...palette, even: colors.muted };
+  return {
+    type: "piecewise",
+    show: false,
+    seriesIndex,
+    dimension: 0,
+    pieces: points.map((p, i) => ({
+      ...(i > 0 ? { gt: times[i - 1] } : {}),
+      lte: times[i],
+      color: color[outcomeOf(p.trip.netCents)],
+    })),
+  };
+}
+
 export function seasonChartOption(
-  trips: Trip<Session>[],
+  lines: readonly ChartLine[],
   { animate = true }: { animate?: boolean } = {},
 ): ChartOption {
-  const points = cumulativeSeries(trips);
-  const times = points.map((p) => toTime(p.trip.date));
-  const first = times[0] ?? Date.now();
-  const last = times[times.length - 1] ?? first;
+  const plotted = lines
+    .filter((line) => line.trips.length > 0)
+    .map((line) => {
+      const points = cumulativeSeries(line.trips);
+      return { ...line, points, times: points.map((p) => toTime(p.trip.date)) };
+    });
+  const allTimes = plotted.flatMap((line) => line.times);
+  const first = allTimes.length ? Math.min(...allTimes) : Date.now();
+  const last = allTimes.length ? Math.max(...allTimes) : first;
+  const tripDays = new Set(allTimes).size;
+  const named = plotted.length > 1;
 
   return {
     animation: animate,
-    animationDuration: Math.min(points.length * DRAW_MS_PER_TRIP, MAX_DRAW_MS),
-    grid: { left: 8, right: 84, top: 24, bottom: 8, containLabel: true }, // right: room for the end label
+    // One duration for the whole chart: every line sweeps across the same date axis at the
+    // same speed, so at any moment all lines are drawn up to the same date.
+    animationDuration: Math.min(tripDays * DRAW_MS_PER_TRIP, MAX_DRAW_MS),
+    grid: { left: 8, right: 84, top: 24, bottom: 8, containLabel: true }, // right: room for the end labels
     tooltip: {
       trigger: "axis",
       axisPointer: { type: "line", lineStyle: { color: colors.gold } },
       backgroundColor: colors.panel,
       borderColor: colors.gold,
-      formatter: (params) => {
-        const index = (Array.isArray(params) ? params[0] : params)?.dataIndex ?? 0;
-        const point = points[index];
-        return point ? tooltipHtml(point.trip, point.cumulativeCents) : "";
-      },
+      // ECharts passes one entry per line that has a trip on the hovered date.
+      formatter: (params) =>
+        (Array.isArray(params) ? params : [params])
+          .map(({ seriesIndex = 0, dataIndex }) => {
+            const line = plotted[seriesIndex];
+            const point = line?.points[dataIndex];
+            return point
+              ? tooltipHtml(point.trip, point.cumulativeCents, named ? line.name : undefined)
+              : "";
+          })
+          .join(`<div class="h-3"></div>`),
     },
     xAxis: {
       type: "time",
@@ -97,23 +151,17 @@ export function seasonChartOption(
       axisLabel: { color: colors.gold, formatter: (dollars: number) => formatMoney(dollars * 100) },
       splitLine: { lineStyle: { color: colors.line } },
     },
-    visualMap: {
-      type: "piecewise",
-      show: false,
-      dimension: 0,
-      pieces: points.map((p, i) => ({
-        ...(i > 0 ? { gt: times[i - 1] } : {}),
-        lte: times[i],
-        color: outcomeColor[outcomeOf(p.trip.netCents)],
-      })),
-    },
-    series: [
-      {
+    visualMap: plotted.map((line, i) =>
+      segmentColors(i, line.points, line.times, line.palette ?? defaultLinePalette),
+    ),
+    series: plotted.map(
+      (line): LineSeriesOption => ({
         type: "line",
-        showSymbol: points.length < 2,
+        name: line.name,
+        showSymbol: line.points.length < 2,
         symbolSize: 6,
         lineStyle: { width: 3 },
-        data: points.map((p, i) => [times[i], p.cumulativeCents / 100]),
+        data: line.points.map((p, i) => [line.times[i], p.cumulativeCents / 100]),
         endLabel: {
           show: true,
           color: colors.gold,
@@ -121,7 +169,9 @@ export function seasonChartOption(
           valueAnimation: true,
           formatter: ({ value }) => endLabelText(value),
         },
-      },
-    ],
+        // Lines that finish close together would stack their end labels; nudge them apart.
+        labelLayout: { moveOverlap: "shiftY" },
+      }),
+    ),
   };
 }
