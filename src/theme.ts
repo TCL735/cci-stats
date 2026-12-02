@@ -10,11 +10,13 @@ export const colors = {
   panel: "#121212",
 } as const;
 
-export const outcomeColor: Record<Outcome, string> = {
-  win: colors.win,
-  loss: colors.loss,
-  even: colors.muted,
-};
+/** A chart line's colors: one for winning trips, one for losing trips. Break-even is muted. */
+export interface LinePalette {
+  win: string;
+  loss: string;
+}
+
+export const defaultLinePalette: LinePalette = { win: colors.win, loss: colors.loss };
 
 /** Tailwind text classes per outcome. Written out in full so Tailwind can find them. */
 export const outcomeText: Record<Outcome, string> = {

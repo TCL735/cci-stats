@@ -21,6 +21,10 @@ export function SeasonPage() {
   const { persona, year, sessions } = useLoaderData<typeof seasonLoader>();
   const trips = useMemo(() => groupTrips(sessions), [sessions]);
   const stats = useMemo(() => seasonStats(sessions), [sessions]);
+  const chartLines = useMemo(
+    () => [{ name: persona.displayName, trips }],
+    [persona.displayName, trips],
+  );
 
   return (
     <article>
@@ -54,7 +58,7 @@ export function SeasonPage() {
           fallback={<div className="h-80 w-full animate-pulse rounded-lg bg-panel sm:h-[28rem]" />}
         >
           <SeasonChart
-            trips={trips}
+            lines={chartLines}
             label={`Running win/loss for ${year}: ${formatMoney(stats.netCents, { signed: true })} over ${stats.trips} trips.`}
           />
         </Suspense>
