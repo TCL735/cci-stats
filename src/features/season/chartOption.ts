@@ -20,6 +20,17 @@ export type ChartOption = ComposeOption<
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/** The line draws itself left to right, trip by trip, at the original site's pace... */
+export const DRAW_MS_PER_TRIP = 200;
+/** ...but never for longer than this, so a long season doesn't keep anyone waiting. */
+export const MAX_DRAW_MS = 12_000;
+
+/** The end label's text. While the line draws, ECharts passes in-between running totals. */
+export function endLabelText(value: unknown): string {
+  const dollars = Number(Array.isArray(value) ? value[1] : value);
+  return formatMoney(Math.round((Number.isFinite(dollars) ? dollars : 0) * 100), { signed: true });
+}
+
 /** Midnight in the viewer's zone. ECharts' time axis labels use the viewer's zone too. */
 function toTime(isoDate: string): number {
   const [y, m, d] = isoDate.split("-").map(Number);
@@ -60,7 +71,7 @@ export function seasonChartOption(
 
   return {
     animation: animate,
-    animationDuration: Math.min(points.length * 120, 3000),
+    animationDuration: Math.min(points.length * DRAW_MS_PER_TRIP, MAX_DRAW_MS),
     grid: { left: 8, right: 84, top: 24, bottom: 8, containLabel: true }, // right: room for the end label
     tooltip: {
       trigger: "axis",
@@ -106,8 +117,9 @@ export function seasonChartOption(
         endLabel: {
           show: true,
           color: colors.gold,
-          formatter: () =>
-            formatMoney(points[points.length - 1]?.cumulativeCents ?? 0, { signed: true }),
+          // Rides the tip of the line and counts through the running total as it draws.
+          valueAnimation: true,
+          formatter: ({ value }) => endLabelText(value),
         },
       },
     ],

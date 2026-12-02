@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Session } from "../../../shared/schema";
 import type { Trip } from "../../../shared/stats";
 import { seasonChartOption } from "./chartOption";
+import { resizeWithContainer } from "./resizeWithContainer";
 
 // Register only what we draw; ECharts tree-shakes the rest away.
 use([LineChart, GridComponent, TooltipComponent, VisualMapComponent, LabelLayout, CanvasRenderer]);
@@ -29,11 +30,10 @@ export function SeasonChart({ trips, label }: Props) {
     const element = container.current;
     if (!element) return;
     const chart = init(element, undefined, { renderer: "canvas" });
-    chart.setOption(option);
-    const observer = new ResizeObserver(() => chart.resize());
-    observer.observe(element);
+    chart.setOption(option); // the line draws itself in, oldest trip to newest
+    const stopResizing = resizeWithContainer(chart, element);
     return () => {
-      observer.disconnect();
+      stopResizing();
       chart.dispose();
     };
   }, [option]);
