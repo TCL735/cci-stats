@@ -9,6 +9,8 @@ interface SummaryRow {
   slug: string;
   display_name: string;
   bio: string | null;
+  win_color: string | null;
+  loss_color: string | null;
   year: number | null;
   sessions: number;
   trips: number;
@@ -22,7 +24,7 @@ export async function publicPersonaSummaries(
 ): Promise<PersonaSummary[]> {
   const { results } = await db
     .prepare(
-      `SELECT p.id, p.slug, p.display_name, p.bio,
+      `SELECT p.id, p.slug, p.display_name, p.bio, p.win_color, p.loss_color,
               CAST(substr(s.date, 1, 4) AS INTEGER) AS year,
               COUNT(s.id) AS sessions,
               COUNT(DISTINCT s.date) AS trips,
@@ -45,7 +47,14 @@ export async function publicPersonaSummaries(
   for (const row of results) {
     let persona = personas.get(row.id);
     if (!persona) {
-      persona = { slug: row.slug, displayName: row.display_name, bio: row.bio, seasons: [] };
+      persona = {
+        slug: row.slug,
+        displayName: row.display_name,
+        bio: row.bio,
+        winColor: row.win_color,
+        lossColor: row.loss_color,
+        seasons: [],
+      };
       personas.set(row.id, persona);
     }
     if (row.year !== null && row.sessions > 0) {

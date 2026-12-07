@@ -13,7 +13,6 @@ describe("legacy data import (migrations/0002)", () => {
     const { status, json } = await h.call("/api/personas");
     expect(status).toBe(200);
     const tenTon = json.personas.find((p: { slug: string }) => p.slug === "ten-ton");
-    expect(tenTon.displayName).toBe("Ten Ton is Number 1");
     expect(tenTon.seasons).toEqual([
       { year: 2025, sessions: 31, trips: 29, netCents: -1_129_900 },
       { year: 2024, sessions: 51, trips: 39, netCents: 502_000 },
@@ -36,6 +35,42 @@ describe("legacy data import (migrations/0002)", () => {
     });
     const dates = json.sessions.map((s: { date: string }) => s.date);
     expect(dates).toEqual([...dates].sort());
+  });
+});
+
+describe("tracker groups (migrations/0003)", () => {
+  it("lists the six trackers in order, each with its own chart colors", async () => {
+    const { json } = await h.call("/api/personas");
+    const trackers = json.personas
+      .slice(0, 6)
+      .map((p: { slug: string; winColor: string; lossColor: string }) => [
+        p.slug,
+        p.winColor,
+        p.lossColor,
+      ]);
+    expect(trackers).toEqual([
+      ["ten-ton", "#00ff00", "#ff00ff"],
+      ["social-meet-ups", "#66f2ff", "#fff000"],
+      ["ferret-club", "#a65e2e", "#ff8a00"],
+      ["slots", "#009944", "#ff5555"],
+      ["group-private-tables", "#8a8a8a", "#ffffff"],
+      ["sports-betting", "#a855f7", "#d8ff6a"],
+    ]);
+  });
+
+  it("renames tracker 1 (Lone Wolf) but keeps its URL and sessions", async () => {
+    const { json } = await h.call("/api/personas/ten-ton");
+    expect(json.persona).toMatchObject({
+      displayName: "Ten Ton is Number 1 / Lone Wolf",
+      bio: "Solo, serious Black Chip Level play in Vegas.",
+    });
+    expect(json.persona.seasons).toHaveLength(2);
+  });
+
+  it("rejects colors that aren't lowercase #rrggbb at the database level", async () => {
+    await expect(
+      h.db.prepare("UPDATE personas SET win_color = 'red' WHERE slug = 'slots'").run(),
+    ).rejects.toThrow(/CHECK constraint failed/);
   });
 });
 
@@ -94,7 +129,14 @@ describe("public visibility", () => {
       .prepare("INSERT INTO personas (slug, display_name) VALUES ('newbie', 'Newbie')")
       .run();
     const { json } = await h.call("/api/personas/newbie");
-    expect(json.persona).toEqual({ slug: "newbie", displayName: "Newbie", bio: null, seasons: [] });
+    expect(json.persona).toEqual({
+      slug: "newbie",
+      displayName: "Newbie",
+      bio: null,
+      winColor: null,
+      lossColor: null,
+      seasons: [],
+    });
   });
 
   it("404s on malformed slugs and years instead of querying", async () => {

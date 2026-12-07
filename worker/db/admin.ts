@@ -7,6 +7,7 @@ import type {
   AdminSession,
   PersonaInput,
   PersonaPatch,
+  SeasonSummary,
   SessionInput,
   SessionPatch,
   Venue,
@@ -56,8 +57,18 @@ interface PersonaRow {
   slug: string;
   display_name: string;
   bio: string | null;
+  win_color: string | null;
+  loss_color: string | null;
   is_public: number;
   sort_order: number;
+}
+
+interface SeasonRow {
+  persona_id: number;
+  year: number;
+  sessions: number;
+  trips: number;
+  net_cents: number;
 }
 
 /** Personas, optionally limited to one id and/or to those a given email manages. */
@@ -65,10 +76,11 @@ export async function listPersonas(
   db: D1Database,
   filter: { id?: number; managedBy?: string } = {},
 ): Promise<AdminPersona[]> {
-  const [personas, managers, hidden] = await db.batch([
+  const [personas, managers, hidden, seasons] = await db.batch([
     db
       .prepare(
-        `SELECT id, slug, display_name, bio, is_public, sort_order FROM personas p
+        `SELECT id, slug, display_name, bio, win_color, loss_color, is_public, sort_order
+         FROM personas p
          WHERE (?1 IS NULL OR p.id = ?1)
            AND (?2 IS NULL OR EXISTS (
                  SELECT 1 FROM persona_managers m WHERE m.persona_id = p.id AND m.email = ?2))
@@ -77,17 +89,44 @@ export async function listPersonas(
       .bind(filter.id ?? null, filter.managedBy ?? null),
     db.prepare("SELECT persona_id, email FROM persona_managers ORDER BY email"),
     db.prepare("SELECT persona_id, year FROM hidden_seasons ORDER BY year DESC"),
+    // Every season's totals, hidden sessions included: the portal shows the full picture.
+    db
+      .prepare(
+        `SELECT persona_id,
+                CAST(substr(date, 1, 4) AS INTEGER) AS year,
+                COUNT(*) AS sessions,
+                COUNT(DISTINCT date) AS trips,
+                SUM(color_up_cents - buy_in_cents) AS net_cents
+         FROM sessions
+         WHERE ?1 IS NULL OR persona_id = ?1
+         GROUP BY persona_id, year
+         ORDER BY year DESC`,
+      )
+      .bind(filter.id ?? null),
   ]);
   const managerRows = (managers?.results ?? []) as { persona_id: number; email: string }[];
   const hiddenRows = (hidden?.results ?? []) as { persona_id: number; year: number }[];
+  const seasonRows = (seasons?.results ?? []) as SeasonRow[];
 
   return ((personas?.results ?? []) as PersonaRow[]).map((p) => ({
     id: p.id,
     slug: p.slug,
     displayName: p.display_name,
     bio: p.bio,
+    winColor: p.win_color,
+    lossColor: p.loss_color,
     isPublic: p.is_public === 1,
     sortOrder: p.sort_order,
+    seasons: seasonRows
+      .filter((row) => row.persona_id === p.id)
+      .map(
+        (row): SeasonSummary => ({
+          year: row.year,
+          sessions: row.sessions,
+          trips: row.trips,
+          netCents: row.net_cents,
+        }),
+      ),
     hiddenSeasons: hiddenRows.filter((h) => h.persona_id === p.id).map((h) => h.year),
     managers: managerRows.filter((m) => m.persona_id === p.id).map((m) => m.email),
   }));
@@ -110,13 +149,15 @@ export async function createPersona(db: D1Database, input: PersonaInput): Promis
   const row = await unique(
     db
       .prepare(
-        `INSERT INTO personas (slug, display_name, bio, is_public, sort_order)
-         VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id`,
+        `INSERT INTO personas (slug, display_name, bio, win_color, loss_color, is_public, sort_order)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) RETURNING id`,
       )
       .bind(
         input.slug,
         input.displayName,
         input.bio ?? null,
+        input.winColor ?? null,
+        input.lossColor ?? null,
         input.isPublic ? 1 : 0,
         input.sortOrder,
       )
@@ -131,6 +172,8 @@ const PERSONA_COLUMNS = {
   slug: "slug",
   displayName: "display_name",
   bio: "bio",
+  winColor: "win_color",
+  lossColor: "loss_color",
   isPublic: "is_public",
   sortOrder: "sort_order",
 };
@@ -213,12 +256,15 @@ const upsertVenue = (db: D1Database, name: string) =>
 /**
  * Inserts sessions in one batch, which D1 runs as a single transaction: either every
  * session is saved or none are. Unknown venue names are added to the venue list.
+ * With `replaceYear`, the persona's sessions in that year are deleted first, in the same
+ * transaction, so a season is swapped for a new copy without ever being half-imported.
  */
 export async function createSessions(
   db: D1Database,
   personaId: number,
   sessions: SessionInput[],
-): Promise<number[]> {
+  { replaceYear }: { replaceYear?: number } = {},
+): Promise<{ ids: number[]; deleted: number }> {
   const venueNames = [...new Map(sessions.map((s) => [s.venue.toLowerCase(), s.venue])).values()];
   const insert = db.prepare(
     `INSERT INTO sessions (persona_id, venue_id, date, game, feature_bet, buy_in_cents,
@@ -228,7 +274,19 @@ export async function createSessions(
              ?11, ?12, ?13, ?14)
      RETURNING id`,
   );
+  const range = replaceYear === undefined ? null : yearRange(replaceYear);
+  const clear = range
+    ? [
+        db
+          // RETURNING counts deleted sessions only (meta.changes would include trigger writes).
+          .prepare(
+            "DELETE FROM sessions WHERE persona_id = ?1 AND date >= ?2 AND date < ?3 RETURNING id",
+          )
+          .bind(personaId, range.from, range.to),
+      ]
+    : [];
   const results = await db.batch([
+    ...clear,
     ...venueNames.map((name) => upsertVenue(db, name)),
     ...sessions.map((s) =>
       insert.bind(
@@ -249,7 +307,12 @@ export async function createSessions(
       ),
     ),
   ]);
-  return results.slice(venueNames.length).map((r) => (r.results[0] as { id: number }).id);
+  return {
+    ids: results
+      .slice(clear.length + venueNames.length)
+      .map((r) => (r.results[0] as { id: number }).id),
+    deleted: clear.length ? (results[0]?.results.length ?? 0) : 0,
+  };
 }
 
 const SESSION_COLUMNS = {

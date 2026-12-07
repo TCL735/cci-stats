@@ -26,6 +26,8 @@ export const tenTon: PersonaSummary = {
   slug: "ten-ton",
   displayName: "Ten Ton is Number 1",
   bio: "Co-host of the Casino Tears podcast.",
+  winColor: "#00ff00",
+  lossColor: "#ff00ff",
   seasons: [
     { year: 2025, sessions: 2, trips: 2, netCents: 852_500 },
     { year: 2024, sessions: 51, trips: 39, netCents: 502_000 },
