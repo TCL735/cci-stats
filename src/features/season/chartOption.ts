@@ -78,7 +78,12 @@ export function tooltipHtml(trip: Trip<Session>, cumulativeCents: number, name?:
   ].join("");
 }
 
-/** Colors each segment of one line by the trip it leads into. Targets that line only. */
+/**
+ * Colors each segment of one line by the trip it leads into. Targets that line only.
+ * Every piece is closed on both ends: ECharts turns an open-ended piece into an "outer"
+ * color instead of a gradient stop, and a line whose only piece is open-ended (a season
+ * with a single trip) then has no stops at all and crashes while drawing.
+ */
 function segmentColors(
   seriesIndex: number,
   points: SeasonPoint<Session>[],
@@ -92,7 +97,7 @@ function segmentColors(
     seriesIndex,
     dimension: 0,
     pieces: points.map((p, i) => ({
-      ...(i > 0 ? { gt: times[i - 1] } : {}),
+      gt: i > 0 ? times[i - 1] : (times[0] ?? 0) - DAY,
       lte: times[i],
       color: color[outcomeOf(p.trip.netCents)],
     })),
@@ -142,6 +147,7 @@ export function seasonChartOption(
       type: "time",
       min: first - DAY,
       max: last + DAY,
+      minInterval: DAY, // no half-day ticks (a repeated "Dec 6") on a season's first days
       axisLabel: { color: colors.gold, hideOverlap: true, formatter: "{MMM} {d}" },
       axisLine: { lineStyle: { color: colors.line } },
       splitLine: { show: false },

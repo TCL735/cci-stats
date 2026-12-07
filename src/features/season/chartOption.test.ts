@@ -73,6 +73,18 @@ describe("season chart", () => {
       expect(dollarsOf(series[1])).toEqual([-1, 1]);
     });
 
+    it("closes every color piece on both ends (a one-trip season crashed ECharts otherwise)", () => {
+      const oneTrip = seasonChartOption([{ name: "New", trips: trips.slice(0, 1) }]);
+      const pieces = colorMapsOf(oneTrip)[0]?.pieces as { gt?: number; lte?: number }[];
+      expect(pieces).toHaveLength(1);
+      expect(pieces[0]?.gt).toBeLessThan(pieces[0]?.lte ?? 0);
+      for (const map of colorMapsOf(option)) {
+        for (const piece of map.pieces as { gt?: number; lte?: number }[]) {
+          expect(Number.isFinite(piece.gt) && Number.isFinite(piece.lte)).toBe(true);
+        }
+      }
+    });
+
     it("colors each line by its own trips, in its own palette", () => {
       const colorMaps = colorMapsOf(option);
       expect(colorMaps.map((m) => m.seriesIndex)).toEqual([0, 1]);
@@ -98,6 +110,7 @@ describe("season chart", () => {
       const day = 24 * 60 * 60 * 1000;
       expect(xAxis.min).toBe(new Date(2025, 0, 4).getTime() - day);
       expect(xAxis.max).toBe(new Date(2025, 0, 8).getTime() + day);
+      expect((option.xAxis as { minInterval: number }).minInterval).toBe(day);
     });
 
     it("shows each persona's trip, by name, when they played the same day", () => {
