@@ -16,8 +16,9 @@ export function HomePage() {
       <section className="mb-8">
         <h1 className="text-3xl font-extrabold text-gold">Color Comin' In</h1>
         <p className="mt-2 max-w-2xl">
-          Honest, session-by-session Craps results from Las Vegas. Follow the bankroll up into the
-          neon green, or down into the neon pink.
+          Follow all of my bankrolls, up and (hopefully) not down. This is the honest record of a
+          disciplined, strategic Vegas player and the part most betting posers, gambling gurus, and
+          Vegas content creators leave out. Don’t let the casinos make you cry.
         </p>
       </section>
 
