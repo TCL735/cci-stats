@@ -1,8 +1,10 @@
 # CCI.Vegas: Color Comin' In
 
 Honest, session-by-session Craps win/loss tracking for [Casino Tears](https://www.casinotears.vegas/).
-Each **persona** (a person, or one of someone's alter egos) has a public page per season with a
-running win/loss chart in neon green and pink, season stats, and every session logged.
+Each **persona**, called a **tracker** on the site (a person, one of someone's alter egos, or a kind
+of play such as "Ferret Club"), has a public page per season with a running win/loss chart in its
+own colors, season stats, and every session logged. Sessions are entered in the
+[admin portal](#admin-portal) at `cci.vegas/admin`.
 
 Live at **https://cci.vegas**.
 
@@ -11,6 +13,7 @@ Live at **https://cci.vegas**.
 ```
  Browser ──► cci.vegas (Cloudflare)
               ├── /*            React app (static files, served free from Cloudflare's edge)
+              ├── /admin/*      the same app's admin portal, behind Cloudflare Access sign-in
               └── /api/*        Cloudflare Worker (worker/)
                     ├── public:  read-only, edge-cached, returns only public data
                     ├── admin:   create/edit/delete, behind Cloudflare Access sign-in
@@ -32,7 +35,8 @@ Live at **https://cci.vegas**.
 ```
 shared/       Code used by both sides: API schemas, money/date helpers, season math
 worker/       The API: routes/, db/ (SQL queries), auth.ts, cache.ts, test/
-src/          The React app: pages/, features/season/ (chart, table, summary), components/
+src/          The React app: pages/, features/season/ (chart, table, summary), components/,
+              admin/ (the admin portal, loaded only when someone opens /admin)
 migrations/   Database schema and data changes, applied in order
 public/       Static files: icons, images, _headers (security headers)
 ```
@@ -66,7 +70,9 @@ deploying.
 
 ## Data model
 
-- **personas**: who is tracked. `slug` is the URL (`cci.vegas/ten-ton`).
+- **personas** (trackers): who or what is tracked. `slug` is the URL (`cci.vegas/ten-ton`).
+  `win_color` / `loss_color` color its chart line (`#rrggbb`; empty means the site's neon
+  green and pink). `sort_order` orders the home page.
 - **persona_managers**: which emails may manage a persona. A person can manage their own
   persona, or one person can manage several alter egos. Admins (`ADMIN_EMAILS`) manage everything.
 - **venues**: casinos and their rewards programs.
@@ -102,13 +108,14 @@ GET /api/health
 Admin (requires Cloudflare Access sign-in; JSON bodies; managers may only touch their personas):
 
 ```
-GET    /api/admin/me
+GET    /api/admin/me                           who's signed in, and their trackers with season totals
 GET    /api/admin/personas                     POST (admin)
 GET    /api/admin/personas/:id                 PATCH, DELETE (admin; only if it has no sessions)
 PUT    /api/admin/personas/:id/managers        (admin) { "emails": [...] }
 PUT    /api/admin/personas/:id/seasons/:year/visibility   { "isPublic": false }
 GET    /api/admin/personas/:id/sessions?year=  POST one session
-POST   /api/admin/personas/:id/sessions/import { "sessions": [...] } up to 500, all-or-nothing
+POST   /api/admin/personas/:id/sessions/import { "sessions": [...] } up to 500, all-or-nothing;
+                                               add "replaceYear": 2025 to swap out that season
 GET    /api/admin/sessions/:id                 PATCH, DELETE
 GET    /api/admin/venues                       POST, PATCH /:id (admin)
 ```
@@ -118,6 +125,9 @@ Example session: `{ "date": "2025-03-10", "venue": "Palms", "game": "$15 Craps",
 "buyInCents": 700000, "colorUpCents": 1823000, "notes": "shot 5x" }`. Unknown venues are
 added automatically.
 
+With `replaceYear`, the tracker's sessions in that year are deleted and the new ones saved in
+the same transaction, and every imported session must be in that year.
+
 From a terminal, sign in with [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/)
 and call the admin API as yourself:
 
@@ -125,6 +135,37 @@ and call the admin API as yourself:
 cloudflared access login https://cci.vegas
 cloudflared access curl https://cci.vegas/api/admin/me
 ```
+
+## Admin portal
+
+`cci.vegas/admin` is where trackers are kept up to date. It's built for a phone at the table:
+
+- **Log a session**: pick the tracker, date (today by default), location (with a warning for
+  likely typos like "Ceasars"), game, buy-in and color-up in dollars. Optional details are
+  folded away. After saving it shows that day's and the season's totals. What's typed is kept
+  on the device until it's saved, so an expired sign-in never loses an entry.
+- **Trackers**: each tracker's seasons and sessions, with edit, delete, hide/show for a session
+  or a whole season, and CSV download (a season, or everything) for backups.
+- **Tracker settings**: name, description, web address, chart colors, order on the home page,
+  visibility and (admins) managers. Admins can create trackers.
+- **Import**: upload a CSV (Google Sheets: File → Download → Comma-separated values) or paste
+  cells copied from a sheet. Every row is checked and previewed first; rows already saved are
+  skipped, or a whole season can be replaced at once. A downloadable template shows the columns.
+- **Locations**: casinos and rewards programs. Admins can fix a name for every session at once.
+
+**Who can sign in.** Cloudflare Access lets in the emails on its policy (one-time code by email;
+no passwords). The Worker then decides what each person may do: emails in the `ADMIN_EMAILS`
+secret manage everything; anyone else manages only trackers that list them as managers. Keep
+the two lists in step: adding an email to `ADMIN_EMAILS` doesn't let it past Access, and
+allowing it in Access alone gives it no trackers. Emails are never committed to this repo.
+
+**Signed out?** Access only checks full page loads, so the header's Admin link and the portal's
+"Sign in" button reload the page rather than navigating inside the app. API calls don't follow
+Access's login redirect; the portal shows "Your sign-in has expired" with a link that signs in
+again and comes back to the same page.
+
+**Undoing a mistake.** Edits are live on the public site immediately. D1 keeps 7 days of
+history: `npx wrangler d1 time-travel restore cci-stats --timestamp=<ISO time before the mistake>`.
 
 ## Deploying
 
@@ -142,11 +183,13 @@ cloudflared access curl https://cci.vegas/api/admin/me
 3. **Database.** `npx wrangler login`, then `npx wrangler d1 create cci-stats` and put the
    printed `database_id` into `wrangler.jsonc`.
 4. **Admin sign-in (Cloudflare Access)**, Zero Trust dashboard, free for up to 50 people:
-   - Create a _self-hosted application_ for `cci.vegas/api/admin` with a policy that
-     allows the admins' and managers' emails, using the one-time PIN login method.
+   - Create **one** _self-hosted application_ with two destinations, `cci.vegas/admin` (the
+     portal's pages) and `cci.vegas/api/admin` (its API), and a policy that allows the admins'
+     and managers' emails, using the one-time PIN login method. One application means one
+     _AUD tag_, which is what the Worker checks.
    - Put the team domain (`<team>.cloudflareaccess.com`) and the application's _AUD tag_
      into `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` in `wrangler.jsonc`.
-   - `npx wrangler secret put ADMIN_EMAILS` (comma-separated).
+   - `npx wrangler secret put ADMIN_EMAILS` (comma-separated), typed in your own terminal.
 5. **GitHub.** Add repository secrets `CLOUDFLARE_API_TOKEN` (create it from the "Edit
    Cloudflare Workers" template and add _D1: Edit_) and `CLOUDFLARE_ACCOUNT_ID`. Then
    set the repository variable `DEPLOY_ENABLED` to `true`.

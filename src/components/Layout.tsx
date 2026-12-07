@@ -19,6 +19,11 @@ export function Layout() {
           <NavLink to="/" end className={navLink}>
             Trackers
           </NavLink>
+          {/* A full page load, never a client-side navigation: Cloudflare Access only asks
+              for sign-in when the browser actually requests /admin from the server. */}
+          <NavLink to="/admin" reloadDocument className={navLink}>
+            Admin
+          </NavLink>
         </nav>
       </header>
 

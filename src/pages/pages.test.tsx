@@ -45,7 +45,7 @@ describe("home page", () => {
 });
 
 describe("site header", () => {
-  it("has only CCI.Vegas and Trackers, both going to the trackers list", async () => {
+  it("has CCI.Vegas and Trackers (both the trackers list), then Admin", async () => {
     mockApi({ "/api/personas": { personas: [tenTon] } });
     renderAt("/");
     await screen.findByRole("heading", { name: "Ten Ton is Number 1" });
@@ -56,6 +56,7 @@ describe("site header", () => {
     expect(headerLinks).toEqual([
       ["CCI.Vegas", "/"],
       ["Trackers", "/"],
+      ["Admin", "/admin"],
     ]);
   });
 });

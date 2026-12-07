@@ -31,7 +31,8 @@
   "routes": [{ "pattern": "cci.vegas", "custom_domain": true }],
 
   "vars": {
-    // Cloudflare Access settings for the admin API (README → Admin access).
+    // Cloudflare Access settings for the admin portal and API (README → Admin portal, and
+    // Deploying step 4).
     // While these are empty the admin API rejects every request (fails closed).
     "ACCESS_TEAM_DOMAIN": "",
     "ACCESS_AUD": "",
