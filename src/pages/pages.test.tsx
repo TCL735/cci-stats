@@ -44,6 +44,22 @@ describe("home page", () => {
   });
 });
 
+describe("site header", () => {
+  it("has only CCI.Vegas and Trackers, both going to the trackers list", async () => {
+    mockApi({ "/api/personas": { personas: [tenTon] } });
+    renderAt("/");
+    await screen.findByRole("heading", { name: "Ten Ton is Number 1" });
+    const header = screen.getByRole("banner");
+    const headerLinks = within(header)
+      .getAllByRole("link")
+      .map((link) => [link.textContent, link.getAttribute("href")]);
+    expect(headerLinks).toEqual([
+      ["CCI.Vegas", "/"],
+      ["Trackers", "/"],
+    ]);
+  });
+});
+
 describe("season page", () => {
   it("shows the summary, chart and every session", async () => {
     mockApi({ "/api/personas/ten-ton/seasons/2025": season2025 });

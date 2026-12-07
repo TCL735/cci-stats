@@ -9,6 +9,8 @@
   --color-muted: #c5c5c5;
   --color-line: #3b3b3b;
   --color-panel: #121212;
+  /* Casino Tears' green (casinotears.vegas), used for the menu bar. */
+  --color-mint: #98ff98;
 }
 
 @layer base {
