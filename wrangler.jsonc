@@ -32,10 +32,12 @@
 
   "vars": {
     // Cloudflare Access settings for the admin portal and API (README → Admin portal, and
-    // Deploying step 4).
-    // While these are empty the admin API rejects every request (fails closed).
-    "ACCESS_TEAM_DOMAIN": "",
-    "ACCESS_AUD": "",
+    // Deploying step 4). Neither is secret: the AUD tag is in every Access sign-in token.
+    // If these are empty the admin API rejects every request (fails closed).
+    //   ACCESS_TEAM_DOMAIN  Zero Trust → Overview → Team domain
+    //   ACCESS_AUD          the "CCI.Vegas admin" Access application's AUD tag
+    "ACCESS_TEAM_DOMAIN": "cci-vegas.cloudflareaccess.com",
+    "ACCESS_AUD": "57c9b56f8786da7a8d8ea377e02cb5fc4542c1ba045f51ead7678136a7ee0f2c",
     // Local development only (set it in .dev.vars). Lets you use the admin API on
     // localhost without Access. Leave empty here; it is ignored for non-localhost hosts.
     "DEV_AUTH_EMAIL": ""
