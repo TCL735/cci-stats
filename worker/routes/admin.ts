@@ -120,15 +120,17 @@ export function adminRoutes(options: AppOptions) {
         const id = idParam(c);
         await requirePersona(c, id);
         const input = await readJson(c, sessionInputSchema);
-        const [sessionId] = await db.createSessions(c.env.DB, id, [input]);
+        const {
+          ids: [sessionId],
+        } = await db.createSessions(c.env.DB, id, [input]);
         return c.json(await db.getSession(c.env.DB, sessionId ?? 0), 201);
       })
       .post("/personas/:id/sessions/import", async (c) => {
         const id = idParam(c);
         await requirePersona(c, id);
-        const { sessions } = await readJson(c, sessionImportSchema);
-        const ids = await db.createSessions(c.env.DB, id, sessions);
-        return c.json({ created: ids.length, ids }, 201);
+        const { sessions, replaceYear } = await readJson(c, sessionImportSchema);
+        const { ids, deleted } = await db.createSessions(c.env.DB, id, sessions, { replaceYear });
+        return c.json({ created: ids.length, deleted, ids }, 201);
       })
       .get("/sessions/:id", async (c) => c.json(await requireSession(c, idParam(c))))
       .patch("/sessions/:id", async (c) => {

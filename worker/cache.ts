@@ -9,6 +9,13 @@ import type { AppContext } from "./app";
 
 const BROWSER_MAX_AGE = 60; // seconds a visitor's browser may reuse a response
 const EDGE_MAX_AGE = 7 * 24 * 60 * 60; // old versions simply age out
+/**
+ * Bump this whenever a public response changes shape (a field added, renamed or removed).
+ * During a deploy the old Worker can still cache responses under the latest data version,
+ * and without this the new code would keep serving them until the next data change.
+ * 2: personas gained winColor/lossColor.
+ */
+const RESPONSE_SHAPE = 2;
 
 export async function dataVersion(db: D1Database): Promise<number> {
   const row = await db.prepare("SELECT version FROM data_version WHERE id = 1").first<{
@@ -26,7 +33,7 @@ export async function withPublicCache(
   if (!cache) return forBrowser(await load());
 
   const key = new URL(c.req.url);
-  key.searchParams.set("v", String(await dataVersion(c.env.DB)));
+  key.searchParams.set("v", `${RESPONSE_SHAPE}.${await dataVersion(c.env.DB)}`);
 
   const hit = await cache.match(key.toString());
   if (hit) return forBrowser(hit);

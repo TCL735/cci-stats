@@ -132,6 +132,53 @@ describe("personas", () => {
     expect((await h.call("/api/admin/personas/999999", { as: ADMIN })).status).toBe(404);
   });
 
+  it("stores chart colors lowercase; null means the site default", async () => {
+    const created = await h.call("/api/admin/personas", {
+      method: "POST",
+      as: ADMIN,
+      body: { slug: "colorful", displayName: "Colorful", winColor: "#66F2FF" },
+    });
+    expect(created.json).toMatchObject({ winColor: "#66f2ff", lossColor: null });
+
+    const patched = await h.call(`/api/admin/personas/${created.json.id}`, {
+      method: "PATCH",
+      as: ADMIN,
+      body: { winColor: null, lossColor: "#FFF000" },
+    });
+    expect(patched.json).toMatchObject({ winColor: null, lossColor: "#fff000" });
+
+    const bad = await h.call(`/api/admin/personas/${created.json.id}`, {
+      method: "PATCH",
+      as: ADMIN,
+      body: { winColor: "green" },
+    });
+    expect(bad.status).toBe(400);
+    expect(bad.json.issues).toEqual([{ path: "winColor", message: "Use a color like #00ff00" }]);
+
+    const pub = await h.call("/api/personas/colorful");
+    expect(pub.json.persona).toMatchObject({ winColor: null, lossColor: "#fff000" });
+  });
+
+  it("reports every season's totals, hidden sessions included", async () => {
+    const id = await newPersona("totals");
+    await h.call(`/api/admin/personas/${id}/sessions/import`, {
+      method: "POST",
+      as: MANAGER,
+      body: {
+        sessions: [
+          { ...session, date: "2025-05-01", buyInCents: 100, colorUpCents: 300 },
+          { ...session, date: "2025-05-01", buyInCents: 100, colorUpCents: 0, isPublic: false },
+          { ...session, date: "2026-01-02", buyInCents: 100, colorUpCents: 150 },
+        ],
+      },
+    });
+    const { json } = await h.call(`/api/admin/personas/${id}`, { as: MANAGER });
+    expect(json.seasons).toEqual([
+      { year: 2026, sessions: 1, trips: 1, netCents: 50 },
+      { year: 2025, sessions: 2, trips: 1, netCents: 100 },
+    ]);
+  });
+
   it("hides and re-shows a season", async () => {
     const id = await newPersona("seasonal");
     const hide = await h.call(`/api/admin/personas/${id}/seasons/2025/visibility`, {
@@ -288,6 +335,57 @@ describe("sessions", () => {
     expect(bad.status).toBe(400);
     const list = await h.call(`/api/admin/personas/${personaId}/sessions`, { as: MANAGER });
     expect(list.json).toHaveLength(3);
+  });
+
+  it("replaces one season atomically, leaving other seasons alone", async () => {
+    const personaId = await newPersona("replacer");
+    const url = `/api/admin/personas/${personaId}/sessions/import`;
+    await h.call(url, {
+      method: "POST",
+      as: MANAGER,
+      body: {
+        sessions: [
+          { ...session, date: "2025-02-01" },
+          { ...session, date: "2025-03-01" },
+          { ...session, date: "2026-01-05" },
+        ],
+      },
+    });
+
+    const replaced = await h.call(url, {
+      method: "POST",
+      as: MANAGER,
+      body: { replaceYear: 2025, sessions: [{ ...session, date: "2025-04-01", game: "New" }] },
+    });
+    expect(replaced.status).toBe(201);
+    expect(replaced.json).toMatchObject({ created: 1, deleted: 2 });
+
+    const dates = async () =>
+      (await h.call(`/api/admin/personas/${personaId}/sessions`, { as: MANAGER })).json.map(
+        (s: { date: string }) => s.date,
+      );
+    expect(await dates()).toEqual(["2025-04-01", "2026-01-05"]);
+
+    // A row outside the season is refused, and nothing is deleted.
+    const outside = await h.call(url, {
+      method: "POST",
+      as: MANAGER,
+      body: { replaceYear: 2025, sessions: [{ ...session, date: "2026-02-01" }] },
+    });
+    expect(outside.status).toBe(400);
+    expect(outside.json.issues[0].path).toBe("replaceYear");
+
+    // A bad row is refused before anything is deleted.
+    const broken = await h.call(url, {
+      method: "POST",
+      as: MANAGER,
+      body: {
+        replaceYear: 2025,
+        sessions: [{ ...session, date: "2025-05-01", venue: "x".repeat(81) }],
+      },
+    });
+    expect(broken.status).toBe(400);
+    expect(await dates()).toEqual(["2025-04-01", "2026-01-05"]);
   });
 
   it("bumps the data version on every write (invalidates the public cache)", async () => {

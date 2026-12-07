@@ -6,6 +6,7 @@ import { SeasonSummary } from "../features/season/SeasonSummary";
 import { TripsTable } from "../features/season/TripsTable";
 import { api } from "../lib/api";
 import { notFoundOn404, yearFromParam } from "../lib/loaders";
+import { paletteOf } from "../theme";
 
 // ECharts is the biggest dependency, so it loads after the page renders.
 const SeasonChart = lazy(() =>
@@ -22,8 +23,8 @@ export function SeasonPage() {
   const trips = useMemo(() => groupTrips(sessions), [sessions]);
   const stats = useMemo(() => seasonStats(sessions), [sessions]);
   const chartLines = useMemo(
-    () => [{ name: persona.displayName, trips }],
-    [persona.displayName, trips],
+    () => [{ name: persona.displayName, trips, palette: paletteOf(persona) }],
+    [persona, trips],
   );
 
   return (

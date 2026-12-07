@@ -1,6 +1,7 @@
 // The API contract, shared by the Worker (validates requests) and the frontend (validates
 // responses). Types are inferred from these schemas so the two sides can't drift apart.
 import { z } from "zod";
+import { yearOf } from "./dates";
 
 // ---------------------------------------------------------------- building blocks
 
@@ -32,6 +33,11 @@ const email = z
   .email()
   .max(254)
   .transform((v) => v.toLowerCase());
+/** A chart color like "#00ff00". Stored lowercase. */
+export const hexColorSchema = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, "Use a color like #00ff00")
+  .transform((v) => v.toLowerCase());
 
 // ---------------------------------------------------------------- public API responses
 
@@ -42,10 +48,20 @@ export const seasonSummarySchema = z.object({
   netCents: z.int(),
 });
 
+/**
+ * A tracker's chart colors; null means the site default. Defaults to null when absent, so a
+ * response cached by a browser just before a deploy still parses.
+ */
+const trackerColor = z.string().nullable().default(null);
+
 export const personaSummarySchema = z.object({
   slug: slugSchema,
   displayName: z.string(),
   bio: z.string().nullable(),
+  /** Chart color for winning trips. */
+  winColor: trackerColor,
+  /** Chart color for losing trips. */
+  lossColor: trackerColor,
   /** Visible seasons, newest first. */
   seasons: z.array(seasonSummarySchema),
 });
@@ -90,8 +106,12 @@ export const adminPersonaSchema = z.object({
   slug: slugSchema,
   displayName: z.string(),
   bio: z.string().nullable(),
+  winColor: z.string().nullable(),
+  lossColor: z.string().nullable(),
   isPublic: z.boolean(),
   sortOrder: z.int(),
+  /** Every season with sessions, newest first, counting hidden sessions too. */
+  seasons: z.array(seasonSummarySchema),
   hiddenSeasons: z.array(yearSchema),
   managers: z.array(z.string()),
 });
@@ -108,6 +128,16 @@ export const meResponseSchema = z.object({
   personas: z.array(adminPersonaSchema),
 });
 
+export const adminSessionsResponseSchema = z.array(adminSessionSchema);
+export const venuesResponseSchema = z.array(venueSchema);
+export const importResponseSchema = z.object({
+  created: z.int(),
+  deleted: z.int(),
+  ids: z.array(id),
+});
+
+export type MeResponse = z.infer<typeof meResponseSchema>;
+export type ImportResponse = z.infer<typeof importResponseSchema>;
 export type AdminSession = z.infer<typeof adminSessionSchema>;
 export type AdminPersona = z.infer<typeof adminPersonaSchema>;
 export type Venue = z.infer<typeof venueSchema>;
@@ -144,14 +174,30 @@ export const sessionPatchSchema = z
   .object({ ...sessionFields, isPublic: z.boolean() })
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, "Nothing to update");
-export const sessionImportSchema = z.object({
-  sessions: z.array(sessionInputSchema).min(1).max(500),
-});
+export const MAX_IMPORT_ROWS = 500;
+
+export const sessionImportSchema = z
+  .object({
+    sessions: z.array(sessionInputSchema).min(1).max(MAX_IMPORT_ROWS),
+    /**
+     * Replace mode: first delete every session this persona has in this year, then add these,
+     * all in one transaction. Every imported session must be dated in that year.
+     */
+    replaceYear: yearSchema.optional(),
+  })
+  .refine(
+    ({ sessions, replaceYear }) =>
+      replaceYear === undefined || sessions.every((s) => yearOf(s.date) === replaceYear),
+    { message: "Every session must be in the season being replaced", path: ["replaceYear"] },
+  );
 
 const personaFields = {
   slug: slugSchema,
   displayName: requiredText(80),
   bio: optionalText(1000),
+  /** null = the site default colors. */
+  winColor: hexColorSchema.nullable().optional(),
+  lossColor: hexColorSchema.nullable().optional(),
   sortOrder: z.int().min(-1000).max(1000),
 };
 

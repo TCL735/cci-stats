@@ -18,6 +18,17 @@ export interface LinePalette {
 
 export const defaultLinePalette: LinePalette = { win: colors.win, loss: colors.loss };
 
+/** A tracker's chart colors, falling back to the site defaults for any it doesn't set. */
+export function paletteOf(tracker: {
+  winColor: string | null;
+  lossColor: string | null;
+}): LinePalette {
+  return {
+    win: tracker.winColor ?? defaultLinePalette.win,
+    loss: tracker.lossColor ?? defaultLinePalette.loss,
+  };
+}
+
 /** Tailwind text classes per outcome. Written out in full so Tailwind can find them. */
 export const outcomeText: Record<Outcome, string> = {
   win: "text-win",
