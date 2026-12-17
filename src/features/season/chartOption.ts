@@ -59,6 +59,16 @@ function money(cents: number): string {
   return `<span class="${outcomeText[outcomeOf(cents)]}">${formatMoney(cents, { signed: true })}</span>`;
 }
 
+const axisDates = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+
+/**
+ * A date axis label in capitals, like the rest of the site: 'JAN 4'. The axis is drawn on a
+ * canvas, which CSS can't capitalize. `time` is local midnight, as toTime makes it.
+ */
+export function axisDateLabel(time: number): string {
+  return axisDates.format(time).toUpperCase();
+}
+
 /**
  * Tooltip HTML for one trip. `name` labels whose trip it is when the chart has several lines.
  * Every piece of user-entered data is escaped before it's inserted.
@@ -148,7 +158,7 @@ export function seasonChartOption(
       min: first - DAY,
       max: last + DAY,
       minInterval: DAY, // no half-day ticks (a repeated "Dec 6") on a season's first days
-      axisLabel: { color: colors.gold, hideOverlap: true, formatter: "{MMM} {d}" },
+      axisLabel: { color: colors.gold, hideOverlap: true, formatter: axisDateLabel },
       axisLine: { lineStyle: { color: colors.line } },
       splitLine: { show: false },
     },

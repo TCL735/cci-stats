@@ -1,4 +1,4 @@
-import { Link, NavLink, Outlet, ScrollRestoration, useNavigation } from "react-router";
+import { Link, NavLink, Outlet, ScrollRestoration, useMatches, useNavigation } from "react-router";
 import { links } from "../theme";
 import { ExternalLink } from "./ExternalLink";
 
@@ -7,10 +7,13 @@ const navLink = ({ isActive }: { isActive: boolean }) =>
 
 export function Layout() {
   const loading = useNavigation().state === "loading";
+  // The site is in capitals, like casinotears.vegas. The admin portal's pages keep normal
+  // case: it's a data-entry tool, and what's typed into its fields wouldn't be capitalized.
+  const inPortal = useMatches().some((match) => match.id === "admin");
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-screen-2xl flex-col px-4 sm:px-6">
-      <header className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-line py-4">
+      <header className="flex flex-wrap items-center gap-x-8 gap-y-3 border-b border-line py-4 uppercase">
         <Link to="/" className="text-xl font-extrabold tracking-wide text-mint hover:text-white">
           CCI.Vegas
         </Link>
@@ -28,13 +31,13 @@ export function Layout() {
       </header>
 
       <main
-        className={`flex-1 py-6 transition-opacity ${loading ? "opacity-60" : ""}`}
+        className={`flex-1 py-6 transition-opacity ${loading ? "opacity-60" : ""} ${inPortal ? "" : "uppercase"}`}
         aria-busy={loading}
       >
         <Outlet />
       </main>
 
-      <footer className="border-t border-line py-4 text-sm">
+      <footer className="border-t border-line py-4 text-sm uppercase">
         A <ExternalLink href={links.casinoTears}>Casino Tears</ExternalLink> project.
       </footer>
       <ScrollRestoration />

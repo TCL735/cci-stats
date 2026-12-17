@@ -165,6 +165,14 @@ describe("admin home", () => {
     expect(within(slotsCard).getByText("No sessions yet")).toBeInTheDocument();
   });
 
+  it("keeps normal case, unlike the public site, under the same capitalized menu bar", async () => {
+    fakeApi({ "GET /me": () => me() });
+    renderAt("/admin");
+    await screen.findByRole("link", { name: "＋ Log a session" });
+    expect(screen.getByRole("main")).not.toHaveClass("uppercase");
+    expect(screen.getByRole("banner")).toHaveClass("uppercase");
+  });
+
   it("tells someone with no trackers what to do", async () => {
     fakeApi({ "GET /me": () => me({ isAdmin: false, personas: [], email: "new@example.com" }) });
     renderAt("/admin");
