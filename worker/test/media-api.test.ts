@@ -116,6 +116,12 @@ async function readyPhoto(sessionId: number, size = 2000) {
 const fileName = (media: { url: string }) => media.url.slice(media.url.lastIndexOf("/") + 1);
 
 describe("uploading", () => {
+  it("tells the portal whether uploads are set up", async () => {
+    expect((await h.call("/api/admin/me", { as: MANAGER })).json.mediaUploads).toBe(true);
+    const off = await h.call("/api/admin/me", { as: MANAGER, envOverrides: { MEDIA_ORIGIN: "" } });
+    expect(off.json.mediaUploads).toBe(false);
+  });
+
   it("answers 503 until uploads are set up", async () => {
     const { sessionId } = await newSession();
     const response = await h.call(`/api/admin/sessions/${sessionId}/media`, {

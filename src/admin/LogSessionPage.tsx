@@ -17,6 +17,8 @@ import { groupTrips, seasonStats } from "../../shared/stats";
 import { Money } from "../components/Money";
 import { useMe } from "./AdminLayout";
 import { AdminApiError, adminApi } from "./api";
+import { MediaPicker } from "./media/MediaViews";
+import { type UploadQueue, useUploadQueue } from "./media/useUploadQueue";
 import { SessionFields } from "./SessionFields";
 import {
   emptyValues,
@@ -139,6 +141,7 @@ export function LogSessionPage() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<Saved | null>(null);
   const { sessions, reload } = useTrackerSessions(trackerId);
+  const queue = useUploadQueue();
 
   const games = useMemo(
     () => [...new Set([...sessions].reverse().map((s) => s.game))].slice(0, 30),
@@ -180,6 +183,7 @@ export function LogSessionPage() {
       rememberTracker(trackerId);
       const trackerName = me.personas.find((p) => p.id === trackerId)?.displayName ?? "";
       setSaved({ session, trackerName });
+      if (queue.items.length > 0) void queue.uploadAll(session.id);
       void reload();
       revalidator.revalidate();
       window.scrollTo?.({ top: 0 });
@@ -198,6 +202,7 @@ export function LogSessionPage() {
     setValues({ ...emptyValues(values.date), venue: values.venue });
     setErrors({});
     setSaved(null);
+    queue.clear();
   }
 
   if (saved) {
@@ -206,8 +211,14 @@ export function LogSessionPage() {
         <title>Saved · CCI.Vegas</title>
         <PageHeading>Saved</PageHeading>
         <SavedSummary saved={saved} sessions={sessions} />
+        {queue.items.length > 0 && <UploadStatus queue={queue} sessionId={saved.session.id} />}
         <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-          <button type="button" className={primaryButton} onClick={logAnother}>
+          <button
+            type="button"
+            className={primaryButton}
+            onClick={logAnother}
+            disabled={queue.busy}
+          >
             Log another session
           </button>
           <Link
@@ -249,6 +260,7 @@ export function LogSessionPage() {
           venues={venueNames}
           games={games}
         />
+        {me.mediaUploads && <MediaPicker queue={queue} />}
         {failure !== null && <ErrorNotice error={failure} draftSaved />}
         {Object.values(errors).some(Boolean) && failure === null && (
           <Notice tone="error">Please fix the fields marked in red.</Notice>
@@ -258,6 +270,26 @@ export function LogSessionPage() {
         </button>
       </form>
     </>
+  );
+}
+
+/** The picked photos and videos uploading to the session just saved. */
+function UploadStatus({ queue, sessionId }: { queue: UploadQueue; sessionId: number }) {
+  const failed = queue.items.filter((item) => item.state === "failed").length;
+  return (
+    <section className="mt-6 space-y-3" aria-labelledby="uploads-heading">
+      <h2 id="uploads-heading" className="font-bold text-gold">
+        Photos and videos
+      </h2>
+      <p className="text-sm" role="status">
+        {queue.busy
+          ? "Uploading. Keep this page open until they're done."
+          : failed > 0
+            ? `${failed} didn't upload. Try again, or add them later from the session's page.`
+            : "All uploaded."}
+      </p>
+      <MediaPicker queue={queue} sessionId={sessionId} />
+    </section>
   );
 }
 

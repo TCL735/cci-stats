@@ -170,10 +170,13 @@ cloudflared access curl https://cci.vegas/api/admin/me
 
 - **Log a session**: pick the tracker, date (today by default), location (with a warning for
   likely typos like "Ceasars"), game, buy-in and color-up in dollars. Optional details are
-  folded away. After saving it shows that day's and the season's totals. What's typed is kept
-  on the device until it's saved, so an expired sign-in never loses an entry.
+  folded away. Photos or videos can be added as proof; they upload once the session is saved.
+  After saving it shows that day's and the season's totals. What's typed is kept on the device
+  until it's saved, so an expired sign-in never loses an entry (picked files must be picked
+  again).
 - **Trackers**: each tracker's seasons and sessions, with edit, delete, hide/show for a session
-  or a whole season, and CSV download (a season, or everything) for backups.
+  or a whole season, and CSV download (a season, or everything) for backups. A session's edit
+  page also manages its photos and videos: add, remove, reorder.
 - **Tracker settings**: name, description, web address, chart colors, order on the home page,
   visibility and (admins) managers. Admins can create trackers.
 - **Import**: upload a CSV (Google Sheets: File → Download → Comma-separated values) or paste
@@ -201,8 +204,20 @@ Photos and videos: see [Undoing a delete](#undoing-a-delete) below.
 Proof for a session: a photo of the rack, a short video of the color-up. Up to 10 per session,
 photos and videos mixed. Photos are shrunk in the browser to about 1 MB; videos can be up to
 250 MB (about a minute of 4K). Before upload, the portal removes the location (GPS) the phone
-stored in the file and keeps the time it was taken. _Status: the API, storage and media host
-are built; the portal's upload screens and the public viewer come next._
+stored in the file and keeps the time it was taken. The portal shows the upload screens only
+once uploads are set up (`MEDIA_ORIGIN`). _Status: the API, storage, media host and the
+portal's upload screens are built; the public viewer comes next._
+
+**In the browser, before upload** (`src/admin/media/`):
+
+- Photos are drawn onto a canvas at no more than 2560 px on the long side and saved as JPEG.
+  Only the pixels survive, so the EXIF data, GPS included, is gone. The capture time is read
+  from the EXIF first (`exif.ts`) and saved with the item.
+- Videos keep every frame as recorded. Their location metadata (iPhone's
+  `com.apple.quicktime.location.*` keys, Android's `©xyz`) is overwritten with spaces in place,
+  so nothing in the file moves (`quicktime.ts`), and their creation date is read.
+- Files go up one at a time, in 4 MB pieces, with a progress bar. A dropped connection is
+  retried three times, resuming from what arrived; after that the item offers "Try again".
 
 **Where the files live.** On the site owner's DreamHost server, at `media.cci.vegas`, which
 runs the small PHP app in [`media-host/`](media-host/README.md). Files are served straight

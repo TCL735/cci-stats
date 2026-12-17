@@ -9,14 +9,21 @@
 // into a fresh sign-in that comes back to the same page.
 import type { z } from "zod";
 import {
+  type AdminMedia,
   type AdminPersona,
   type AdminSession,
+  adminMediaSchema,
   adminPersonaSchema,
   adminSessionSchema,
   adminSessionsResponseSchema,
   type ImportResponse,
   importResponseSchema,
+  type MediaInput,
+  type MediaUpload,
   type MeResponse,
+  mediaCreatedResponseSchema,
+  mediaListResponseSchema,
+  mediaUploadSchema,
   meResponseSchema,
   type PersonaInput,
   type PersonaPatch,
@@ -158,6 +165,30 @@ export const adminApi = {
   },
   async deleteSession(id: number): Promise<void> {
     await call("DELETE", `/sessions/${id}`);
+  },
+
+  // ---------------------------------------------------------------- photos and videos
+  // The files go straight to the media host (see media/upload.ts); these manage the list.
+  media(sessionId: number, signal?: AbortSignal): Promise<AdminMedia[]> {
+    return get(`/sessions/${sessionId}/media`, mediaListResponseSchema, signal);
+  },
+  createMedia(
+    sessionId: number,
+    input: MediaInput,
+  ): Promise<{ media: AdminMedia; upload: MediaUpload }> {
+    return send("POST", `/sessions/${sessionId}/media`, input, mediaCreatedResponseSchema);
+  },
+  renewUpload(mediaId: string): Promise<MediaUpload> {
+    return get(`/media/${mediaId}/upload`, mediaUploadSchema);
+  },
+  async completeMedia(mediaId: string): Promise<AdminMedia> {
+    return adminMediaSchema.parse(await call("POST", `/media/${mediaId}/complete`));
+  },
+  async deleteMedia(mediaId: string): Promise<void> {
+    await call("DELETE", `/media/${mediaId}`);
+  },
+  reorderMedia(sessionId: number, ids: string[]): Promise<AdminMedia[]> {
+    return send("PUT", `/sessions/${sessionId}/media/order`, { ids }, mediaListResponseSchema);
   },
 
   // ---------------------------------------------------------------- venues

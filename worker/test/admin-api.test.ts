@@ -50,7 +50,12 @@ describe("authentication", () => {
     expect(admin.headers.get("cache-control")).toBe("no-store");
 
     const other = await h.call("/api/admin/me", { as: STRANGER });
-    expect(other.json).toEqual({ email: STRANGER, isAdmin: false, personas: [] });
+    expect(other.json).toEqual({
+      email: STRANGER,
+      isAdmin: false,
+      personas: [],
+      mediaUploads: false,
+    });
   });
 
   it.each([
