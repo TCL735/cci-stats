@@ -1,0 +1,7 @@
+# media.cci.vegas web root. Only upload.php, admin.php and files/ are meant to be reached.
+Options -Indexes
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "no-referrer"
+</IfModule>

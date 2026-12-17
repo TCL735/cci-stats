@@ -346,10 +346,6 @@ export async function updateSession(db: D1Database, id: number, patch: SessionPa
   await db.batch(statements);
 }
 
-export async function deleteSession(db: D1Database, id: number) {
-  await db.prepare("DELETE FROM sessions WHERE id = ?1").bind(id).run();
-}
-
 // ------------------------------------------------------------------ venues
 
 export async function listVenues(db: D1Database): Promise<Venue[]> {

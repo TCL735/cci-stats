@@ -7,5 +7,5 @@
     // Node types are for the API tests, which run in Node against a local D1 database.
     "types": ["node"]
   },
-  "include": ["worker", "shared", "worker-configuration.d.ts"]
+  "include": ["worker", "shared", "worker-configuration.d.ts", "media-host/receiver.test.ts"]
 }
