@@ -61,6 +61,17 @@ describe("site header", () => {
   });
 });
 
+describe("capitals", () => {
+  it("puts the whole public site in capitals, like casinotears.vegas", async () => {
+    mockApi({ "/api/personas": { personas: [tenTon] } });
+    renderAt("/");
+    await screen.findByRole("heading", { name: "Ten Ton is Number 1" });
+    expect(screen.getByRole("banner")).toHaveClass("uppercase");
+    expect(screen.getByRole("main")).toHaveClass("uppercase");
+    expect(screen.getByRole("contentinfo")).toHaveClass("uppercase");
+  });
+});
+
 describe("season page", () => {
   it("shows the summary, chart and every session", async () => {
     mockApi({ "/api/personas/ten-ton/seasons/2025": season2025 });

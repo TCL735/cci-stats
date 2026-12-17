@@ -3,6 +3,7 @@ import { groupTrips } from "../../../shared/stats";
 import { defined, session } from "../../test/fixtures";
 import { colors } from "../../theme";
 import {
+  axisDateLabel,
   type ChartLine,
   DRAW_MS_PER_TRIP,
   endLabelText,
@@ -175,5 +176,17 @@ describe("end label text", () => {
   it("never shows NaN", () => {
     expect(endLabelText(undefined)).toBe("$0");
     expect(endLabelText([0, "oops"])).toBe("$0");
+  });
+});
+
+describe("date axis labels", () => {
+  it("are in capitals, like the rest of the site", () => {
+    expect(axisDateLabel(new Date(2025, 0, 4).getTime())).toBe("JAN 4");
+    expect(axisDateLabel(new Date(2024, 11, 31).getTime())).toBe("DEC 31");
+  });
+
+  it("label the chart's date axis", () => {
+    const xAxis = seasonChartOption([]).xAxis as { axisLabel: { formatter: unknown } };
+    expect(xAxis.axisLabel.formatter).toBe(axisDateLabel);
   });
 });
