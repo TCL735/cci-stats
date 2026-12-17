@@ -83,18 +83,39 @@ export const sessionSchema = z.object({
   notes: z.string().nullable(),
 });
 
+/** A session's photo or video, as the public site sees it (ready ones of public sessions). */
+export const publicMediaSchema = z.object({
+  kind: z.enum(["photo", "video"]),
+  url: z.string(),
+  width: z.int().nullable(),
+  height: z.int().nullable(),
+  durationSeconds: z.number().nullable(),
+  /** When it was taken, as the phone recorded it (see takenAtSchema). */
+  takenAt: z.string().nullable(),
+});
+
+/**
+ * A session on a season page, with its photos and videos in order. Defaults to none when
+ * absent, so a response cached by a browser just before a deploy still parses.
+ */
+export const seasonSessionSchema = sessionSchema.extend({
+  media: z.array(publicMediaSchema).default([]),
+});
+
 export const personasResponseSchema = z.object({ personas: z.array(personaSummarySchema) });
 export const personaResponseSchema = z.object({ persona: personaSummarySchema });
 export const seasonResponseSchema = z.object({
   persona: personaSummarySchema,
   year: yearSchema,
   /** Oldest first. */
-  sessions: z.array(sessionSchema),
+  sessions: z.array(seasonSessionSchema),
 });
 
 export type SeasonSummary = z.infer<typeof seasonSummarySchema>;
 export type PersonaSummary = z.infer<typeof personaSummarySchema>;
 export type Session = z.infer<typeof sessionSchema>;
+export type PublicMedia = z.infer<typeof publicMediaSchema>;
+export type SeasonSession = z.infer<typeof seasonSessionSchema>;
 export type SeasonResponse = z.infer<typeof seasonResponseSchema>;
 
 // ---------------------------------------------------------------- admin API

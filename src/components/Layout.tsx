@@ -9,6 +9,7 @@ export function Layout() {
   const loading = useNavigation().state === "loading";
   // The site is in capitals, like casinotears.vegas. The admin portal's pages keep normal
   // case: it's a data-entry tool, and what's typed into its fields wouldn't be capitalized.
+  // Buttons don't inherit text-transform, so they're capitalized explicitly.
   const inPortal = useMatches().some((match) => match.id === "admin");
 
   return (
@@ -31,7 +32,7 @@ export function Layout() {
       </header>
 
       <main
-        className={`flex-1 py-6 transition-opacity ${loading ? "opacity-60" : ""} ${inPortal ? "" : "uppercase"}`}
+        className={`flex-1 py-6 transition-opacity ${loading ? "opacity-60" : ""} ${inPortal ? "" : "uppercase [&_button]:uppercase"}`}
         aria-busy={loading}
       >
         <Outlet />

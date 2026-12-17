@@ -2,9 +2,10 @@
 // add it to the API schema, then add one entry here.
 import type { ReactNode } from "react";
 import { formatMoney, netCents, outcomeOf } from "../../../shared/money";
-import type { Session } from "../../../shared/schema";
+import type { SeasonSession as Session } from "../../../shared/schema";
 import { Money } from "../../components/Money";
 import { outcomeText } from "../../theme";
+import { ProofButton } from "./MediaViewer";
 
 export interface Column {
   id: string;
@@ -49,6 +50,13 @@ export const COLUMNS: Column[] = [
     ),
   },
   { id: "net", header: "W/L", numeric: true, render: (s) => <Money cents={netCents(s)} signed /> },
+  {
+    // Photos and videos of the session (a shot of the rack, the color-up), when it has any.
+    id: "proof",
+    header: "Proof",
+    value: (s) => s.media.length || null,
+    render: (s) => <ProofButton session={s} />,
+  },
   {
     id: "hours",
     header: "Hours",

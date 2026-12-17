@@ -14,8 +14,9 @@ const EDGE_MAX_AGE = 7 * 24 * 60 * 60; // old versions simply age out
  * During a deploy the old Worker can still cache responses under the latest data version,
  * and without this the new code would keep serving them until the next data change.
  * 2: personas gained winColor/lossColor.
+ * 3: season sessions gained media (photos and videos).
  */
-const RESPONSE_SHAPE = 2;
+const RESPONSE_SHAPE = 3;
 
 export async function dataVersion(db: D1Database): Promise<number> {
   const row = await db.prepare("SELECT version FROM data_version WHERE id = 1").first<{
@@ -34,6 +35,8 @@ export async function withPublicCache(
 
   const key = new URL(c.req.url);
   key.searchParams.set("v", `${RESPONSE_SHAPE}.${await dataVersion(c.env.DB)}`);
+  // Media URLs are built from MEDIA_ORIGIN, so a change there must not serve old ones.
+  key.searchParams.set("m", c.env.MEDIA_ORIGIN ?? "");
 
   const hit = await cache.match(key.toString());
   if (hit) return forBrowser(hit);

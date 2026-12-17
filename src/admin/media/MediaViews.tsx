@@ -3,33 +3,12 @@
 //   - MediaSection: a saved session's photos and videos, with add, remove and reorder (the
 //     Edit page).
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
-import { formatDate } from "../../../shared/dates";
 import { type AdminMedia, MAX_MEDIA_PER_SESSION } from "../../../shared/schema";
+import { formatDuration, formatTakenAt } from "../../lib/mediaFormat";
 import { adminApi } from "../api";
 import { ErrorNotice, secondaryButton, smallButton } from "../ui";
 import type { QueueItem, UploadQueue } from "./useUploadQueue";
 import { useUploadQueue } from "./useUploadQueue";
-
-/** "0:21", "1:05". */
-export function formatDuration(seconds: number | null): string | null {
-  if (seconds === null) return null;
-  const whole = Math.round(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
-}
-
-/** As the phone recorded it: "Dec 8, 2026, 11:41 PM" in the time zone it was taken in. */
-export function formatTakenAt(takenAt: string | null): string | null {
-  if (!takenAt) return null;
-  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/.exec(takenAt);
-  if (!match) return null;
-  if (takenAt.endsWith("Z")) {
-    // Only UTC was recorded: show it in this browser's time zone.
-    return new Date(takenAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
-  }
-  const [, date = "", hours = "0", minutes = "00"] = match;
-  const h = Number(hours);
-  return `${formatDate(date)}, ${h % 12 || 12}:${minutes} ${h < 12 ? "AM" : "PM"}`;
-}
 
 const tile = "relative aspect-square overflow-hidden rounded-md border border-line bg-panel";
 const fill = "absolute inset-0 h-full w-full object-cover";

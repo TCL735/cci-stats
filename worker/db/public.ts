@@ -1,7 +1,7 @@
 // Read-only queries for the public site. Every visibility rule lives here, in SQL:
 // a persona, season or session that is hidden never leaves the database.
 import { yearRange } from "../../shared/dates";
-import type { PersonaSummary, SeasonResponse } from "../../shared/schema";
+import type { PersonaSummary, PublicMedia, SeasonResponse } from "../../shared/schema";
 import { SESSION_SELECT, type SessionRow, toSession } from "./rows";
 
 interface SummaryRow {
@@ -69,11 +69,27 @@ export async function publicPersonaSummaries(
   return [...personas.values()];
 }
 
-/** A persona's visible sessions for one season, or null if the persona/season isn't public. */
+interface MediaRow {
+  id: string;
+  session_id: number;
+  kind: "photo" | "video";
+  ext: string;
+  width: number | null;
+  height: number | null;
+  duration_seconds: number | null;
+  taken_at: string | null;
+}
+
+/**
+ * A persona's visible sessions for one season, with their finished photos and videos, or
+ * null if the persona/season isn't public. `fileUrl` turns a media file name into its URL on
+ * the media host; without one (uploads not set up) sessions list no media.
+ */
 export async function publicSeason(
   db: D1Database,
   slug: string,
   year: number,
+  fileUrl: ((name: string) => string) | null = null,
 ): Promise<SeasonResponse | null> {
   const [persona] = await publicPersonaSummaries(db, slug);
   if (!persona?.seasons.some((s) => s.year === year)) return null;
@@ -89,5 +105,38 @@ export async function publicSeason(
     .bind(slug, from, to)
     .all<SessionRow>();
 
-  return { persona, year, sessions: results.map(toSession) };
+  const media = new Map<number, PublicMedia[]>();
+  if (fileUrl) {
+    const { results: rows } = await db
+      .prepare(
+        `SELECT m.id, m.session_id, m.kind, m.ext, m.width, m.height, m.duration_seconds,
+                m.taken_at
+         FROM session_media m
+         JOIN sessions s ON s.id = m.session_id
+         JOIN personas p ON p.id = s.persona_id
+         WHERE p.slug = ?1 AND s.is_public = 1 AND s.date >= ?2 AND s.date < ?3
+           AND m.status = 'ready'
+         ORDER BY m.session_id, m.sort_order, m.created_at`,
+      )
+      .bind(slug, from, to)
+      .all<MediaRow>();
+    for (const row of rows) {
+      const list = media.get(row.session_id) ?? [];
+      list.push({
+        kind: row.kind,
+        url: fileUrl(`${row.id}.${row.ext}`),
+        width: row.width,
+        height: row.height,
+        durationSeconds: row.duration_seconds,
+        takenAt: row.taken_at,
+      });
+      media.set(row.session_id, list);
+    }
+  }
+
+  return {
+    persona,
+    year,
+    sessions: results.map((row) => ({ ...toSession(row), media: media.get(row.id) ?? [] })),
+  };
 }
