@@ -7,13 +7,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { getPlatformProxy } from "wrangler";
-import { type AppEnv, createApp } from "../app";
+import { type AppEnv, type AppOptions, createApp } from "../app";
 
 export const TEAM = "cci-test.cloudflareaccess.com";
 export const AUD = "test-audience";
 export const ADMIN = "admin@example.com";
 
-export async function startHarness() {
+export async function startHarness(
+  options: { env?: Partial<AppEnv>; app?: Omit<AppOptions, "accessKeys"> } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), "cci-d1-"));
   execFileSync(
     "npx",
@@ -32,13 +34,17 @@ export async function startHarness() {
 
   const { publicKey, privateKey } = await generateKeyPair("RS256");
   const jwk = { ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" };
-  const app = createApp({ accessKeys: createLocalJWKSet({ keys: [jwk] }) });
+  const app = createApp({ ...options.app, accessKeys: createLocalJWKSet({ keys: [jwk] }) });
 
   const env: AppEnv = {
     ...proxy.env,
     ACCESS_TEAM_DOMAIN: TEAM,
     ACCESS_AUD: AUD,
     ADMIN_EMAILS: ADMIN,
+    // Media uploads are off unless a test file turns them on (media-api.test.ts).
+    MEDIA_ORIGIN: "",
+    MEDIA_SIGNING_KEY: "",
+    ...options.env,
   };
 
   /** A token as Cloudflare Access would issue it. Override claims to forge bad ones. */

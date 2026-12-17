@@ -40,11 +40,21 @@
     "ACCESS_AUD": "57c9b56f8786da7a8d8ea377e02cb5fc4542c1ba045f51ead7678136a7ee0f2c",
     // Local development only (set it in .dev.vars). Lets you use the admin API on
     // localhost without Access. Leave empty here; it is ignored for non-localhost hosts.
-    "DEV_AUTH_EMAIL": ""
+    "DEV_AUTH_EMAIL": "",
+    // Where session photos and videos are stored and served (media-host/, README → Photos
+    // and videos). Empty means uploads aren't set up yet: the media API answers 503.
+    // Local dev: .dev.vars points this at `npm run media:dev`.
+    "MEDIA_ORIGIN": ""
   },
+
+  // Daily at 11:17 UTC (3:17 AM in Las Vegas): clean up unfinished uploads and empty the
+  // media host's trash (worker/media/cleanup.ts).
+  "triggers": { "crons": ["17 11 * * *"] },
 
   // Secrets are never committed. Production: `npx wrangler secret put ADMIN_EMAILS`.
   // Local dev: .dev.vars (see .dev.vars.example).
-  //   ADMIN_EMAILS  comma-separated emails that may manage every persona
-  "secrets": { "required": ["ADMIN_EMAILS"] }
+  //   ADMIN_EMAILS       comma-separated emails that may manage every persona
+  //   MEDIA_SIGNING_KEY  Ed25519 private key that signs media host tickets. Production:
+  //                      `npm run media:key -- --put` (README → Photos and videos)
+  "secrets": { "required": ["ADMIN_EMAILS", "MEDIA_SIGNING_KEY"] }
 }

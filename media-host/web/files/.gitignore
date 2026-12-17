@@ -1,0 +1,4 @@
+# Uploaded files live only on the server.
+*
+!.htaccess
+!.gitignore

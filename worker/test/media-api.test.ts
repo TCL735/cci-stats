@@ -1,0 +1,429 @@
+// Photos and videos, end to end: the admin API against a real local D1 database and the
+// Node stand-in media host (media-host/dev/receiver.ts), with the file bytes sent the way the
+// portal will send them: straight to the media host, using the ticket the API hands out.
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createReceiver } from "../../media-host/dev/receiver.ts";
+import { generateMediaKey } from "../../scripts/media-key.ts";
+import { MAX_MEDIA_PER_SESSION, MAX_VIDEO_BYTES, MEDIA_CHUNK_BYTES } from "../../shared/schema";
+import { cleanUpMedia } from "../media/cleanup";
+import { ADMIN, type Harness, startHarness } from "./harness";
+
+const MANAGER = "manager@example.com";
+const STRANGER = "someone@example.com";
+
+let h: Harness;
+let receiver: Server;
+let dir: string;
+let origin: string;
+/** Set to simulate the media host being unreachable. */
+let mediaHostDown = false;
+
+beforeAll(async () => {
+  const { privateKey, publicKey } = generateMediaKey();
+  dir = mkdtempSync(join(tmpdir(), "cci-media-api-"));
+  receiver = createReceiver({ publicKey, dir, allowedOrigins: [] });
+  await new Promise<void>((resolve) => receiver.listen(0, "127.0.0.1", resolve));
+  origin = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`;
+  h = await startHarness({
+    env: { MEDIA_ORIGIN: origin, MEDIA_SIGNING_KEY: privateKey },
+    app: {
+      mediaFetch: (input, init) =>
+        mediaHostDown ? Promise.reject(new TypeError("fetch failed")) : fetch(input, init),
+    },
+  });
+}, 60_000);
+
+afterAll(async () => {
+  await h?.stop();
+  receiver?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const jpeg = (size: number) => {
+  const data = new Uint8Array(randomBytes(size));
+  data.set([0xff, 0xd8, 0xff, 0xe1]);
+  return data;
+};
+
+let personaCount = 0;
+/** A persona managed by MANAGER, with one session; returns their ids. */
+async function newSession(date = "2026-12-08") {
+  const persona = await h.call("/api/admin/personas", {
+    method: "POST",
+    as: ADMIN,
+    body: { slug: `media-${++personaCount}`, displayName: `Media ${personaCount}` },
+  });
+  await h.call(`/api/admin/personas/${persona.json.id}/managers`, {
+    method: "PUT",
+    as: ADMIN,
+    body: { emails: [MANAGER] },
+  });
+  const session = await h.call(`/api/admin/personas/${persona.json.id}/sessions`, {
+    method: "POST",
+    as: MANAGER,
+    body: {
+      date,
+      venue: "Linq",
+      game: "$25 Craps",
+      buyInCents: 1_000_000,
+      colorUpCents: 2_400_000,
+    },
+  });
+  expect(session.status).toBe(201);
+  return { personaId: persona.json.id as number, sessionId: session.json.id as number };
+}
+
+function startUpload(sessionId: number, body: Record<string, unknown>, as = MANAGER) {
+  return h.call(`/api/admin/sessions/${sessionId}/media`, { method: "POST", as, body });
+}
+
+/** Sends the bytes the way the portal will: in pieces, straight to the media host. */
+async function sendFile(
+  upload: { url: string; token: string; chunkBytes: number },
+  data: Uint8Array,
+) {
+  let offset = 0;
+  while (offset < data.length) {
+    const response = await fetch(`${upload.url}?offset=${offset}`, {
+      method: "POST",
+      headers: { "x-cci-token": upload.token, "content-type": "application/octet-stream" },
+      body: data.subarray(offset, offset + upload.chunkBytes),
+    });
+    expect(response.status).toBe(200);
+    offset = ((await response.json()) as { received: number }).received;
+  }
+}
+
+/** A finished photo on a session; returns the API's view of it. */
+async function readyPhoto(sessionId: number, size = 2000) {
+  const data = jpeg(size);
+  const started = await startUpload(sessionId, { contentType: "image/jpeg", bytes: size });
+  await sendFile(started.json.upload, data);
+  const done = await h.call(`/api/admin/media/${started.json.media.id}/complete`, {
+    method: "POST",
+    as: MANAGER,
+  });
+  expect(done.json.status).toBe("ready");
+  return { ...done.json, data } as { id: string; url: string; data: Uint8Array };
+}
+
+const fileName = (media: { url: string }) => media.url.slice(media.url.lastIndexOf("/") + 1);
+
+describe("uploading", () => {
+  it("answers 503 until uploads are set up", async () => {
+    const { sessionId } = await newSession();
+    const response = await h.call(`/api/admin/sessions/${sessionId}/media`, {
+      method: "POST",
+      as: MANAGER,
+      body: { contentType: "image/jpeg", bytes: 100 },
+      envOverrides: { MEDIA_ORIGIN: "" },
+    });
+    expect(response.status).toBe(503);
+    expect(response.json.error).toBe("Photo and video uploads aren't set up yet");
+  });
+
+  it("hands out a ticket, takes the file in pieces on the media host, then marks it ready", async () => {
+    const { sessionId } = await newSession();
+    const before = await h.db
+      .prepare("SELECT version FROM data_version")
+      .first<{ version: number }>();
+    const size = MEDIA_CHUNK_BYTES + 1000; // two pieces
+    const started = await startUpload(sessionId, {
+      contentType: "image/jpeg",
+      bytes: size,
+      width: 4032,
+      height: 3024,
+      takenAt: "2026-12-08T23:41:05-08:00",
+    });
+    expect(started.status).toBe(201);
+    const { media, upload } = started.json;
+    expect(media).toMatchObject({
+      sessionId,
+      kind: "photo",
+      status: "pending",
+      bytes: size,
+      width: 4032,
+      takenAt: "2026-12-08T23:41:05-08:00",
+      sortOrder: 0,
+      uploadedBy: MANAGER,
+    });
+    expect(media.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(media.url).toBe(`${origin}/files/${media.id}.jpg`);
+    expect(upload).toMatchObject({
+      url: `${origin}/upload.php`,
+      bytes: size,
+      chunkBytes: MEDIA_CHUNK_BYTES,
+    });
+
+    // Not done until the whole file is there.
+    const early = await h.call(`/api/admin/media/${media.id}/complete`, {
+      method: "POST",
+      as: MANAGER,
+    });
+    expect(early.status).toBe(409);
+    expect(early.json.error).toBe("The upload isn't finished yet");
+
+    // A fresh ticket for the same file, as the portal asks for when resuming later.
+    const renewed = await h.call(`/api/admin/media/${media.id}/upload`, { as: MANAGER });
+    expect(renewed.json).toMatchObject({ url: upload.url, bytes: size });
+
+    const data = jpeg(size);
+    await sendFile(renewed.json, data);
+    const done = await h.call(`/api/admin/media/${media.id}/complete`, {
+      method: "POST",
+      as: MANAGER,
+    });
+    expect(done.status).toBe(200);
+    expect(done.json.status).toBe("ready");
+    const served = await fetch(media.url);
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(data);
+
+    const list = await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER });
+    expect(list.json).toEqual([done.json]);
+    const again = await h.call(`/api/admin/media/${media.id}/upload`, { as: MANAGER });
+    expect(again.status).toBe(409);
+    const after = await h.db
+      .prepare("SELECT version FROM data_version")
+      .first<{ version: number }>();
+    expect(after?.version).toBeGreaterThan(before?.version ?? 0); // public cache invalidated
+  });
+
+  it("takes MP4 and QuickTime videos, but no other kinds of file", async () => {
+    const { sessionId } = await newSession();
+    const mov = await startUpload(sessionId, {
+      contentType: "video/quicktime",
+      bytes: 5000,
+      durationSeconds: 21.5,
+    });
+    expect(mov.json.media).toMatchObject({ kind: "video", durationSeconds: 21.5 });
+    expect(mov.json.media.url).toMatch(/\.mov$/);
+    const mp4 = await startUpload(sessionId, { contentType: "video/mp4", bytes: 5000 });
+    expect(mp4.json.media.url).toMatch(/\.mp4$/);
+    const png = await startUpload(sessionId, { contentType: "image/png", bytes: 5000 });
+    expect(png.status).toBe(400);
+  });
+
+  it("enforces the size and count limits", async () => {
+    const { sessionId } = await newSession();
+    const huge = await startUpload(sessionId, {
+      contentType: "video/mp4",
+      bytes: MAX_VIDEO_BYTES + 1,
+    });
+    expect(huge.status).toBe(400);
+    expect(huge.json.issues).toContainEqual({
+      path: "bytes",
+      message: "Videos can be up to 250 MB",
+    });
+
+    for (let i = 0; i < MAX_MEDIA_PER_SESSION; i++) {
+      expect((await startUpload(sessionId, { contentType: "image/jpeg", bytes: 100 })).status).toBe(
+        201,
+      );
+    }
+    const tooMany = await startUpload(sessionId, { contentType: "image/jpeg", bytes: 100 });
+    expect(tooMany.status).toBe(409);
+    expect(tooMany.json.error).toBe("A session can have up to 10 photos and videos");
+  });
+
+  it("only lets people who manage the tracker see or change its media", async () => {
+    const { sessionId } = await newSession();
+    const photo = await readyPhoto(sessionId);
+    expect(
+      (await startUpload(sessionId, { contentType: "image/jpeg", bytes: 100 }, STRANGER)).status,
+    ).toBe(403);
+    expect((await h.call(`/api/admin/sessions/${sessionId}/media`, { as: STRANGER })).status).toBe(
+      403,
+    );
+    expect(
+      (await h.call(`/api/admin/media/${photo.id}`, { method: "DELETE", as: STRANGER })).status,
+    ).toBe(403);
+    expect((await h.call(`/api/admin/media/${photo.id}/upload`, { as: STRANGER })).status).toBe(
+      403,
+    );
+    expect(
+      (await h.call("/api/admin/media/not-a-media-id/complete", { method: "POST", as: MANAGER }))
+        .status,
+    ).toBe(404);
+    // Recovery is for admins only.
+    expect((await h.call("/api/admin/media/trash", { as: MANAGER })).status).toBe(403);
+  });
+
+  it("reorders a session's media", async () => {
+    const { sessionId } = await newSession();
+    const a = await readyPhoto(sessionId);
+    const b = await readyPhoto(sessionId);
+    const order = (ids: string[]) =>
+      h.call(`/api/admin/sessions/${sessionId}/media/order`, {
+        method: "PUT",
+        as: MANAGER,
+        body: { ids },
+      });
+    const reordered = await order([b.id, a.id]);
+    expect(
+      reordered.json.map((m: { id: string; sortOrder: number }) => [m.id, m.sortOrder]),
+    ).toEqual([
+      [b.id, 0],
+      [a.id, 1],
+    ]);
+    expect((await order([a.id])).status).toBe(400); // every item, exactly once
+    expect((await order([a.id, a.id])).status).toBe(400);
+  });
+});
+
+describe("deleting", () => {
+  it("moves a deleted photo to the trash, where an admin can restore it", async () => {
+    const { sessionId } = await newSession();
+    const photo = await readyPhoto(sessionId);
+    const deleted = await h.call(`/api/admin/media/${photo.id}`, { method: "DELETE", as: MANAGER });
+    expect(deleted.status).toBe(204);
+    expect((await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER })).json).toEqual(
+      [],
+    );
+    expect((await fetch(photo.url)).status).toBe(404);
+
+    const trash = await h.call("/api/admin/media/trash", { as: ADMIN });
+    const item = trash.json.find((t: { name: string }) => t.name === fileName(photo));
+    expect(item.meta).toMatchObject({ id: photo.id, session_id: sessionId, deleted_by: MANAGER });
+
+    const restored = await h.call("/api/admin/media/restore", {
+      method: "POST",
+      as: ADMIN,
+      body: { fileName: fileName(photo) },
+    });
+    expect(restored.status).toBe(200);
+    expect(restored.json).toMatchObject({ id: photo.id, status: "ready", uploadedBy: MANAGER });
+    expect(
+      (await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER })).json,
+    ).toHaveLength(1);
+    expect(new Uint8Array(await (await fetch(photo.url)).arrayBuffer())).toEqual(photo.data);
+  });
+
+  it("trashes a session's media before deleting the session", async () => {
+    const { sessionId } = await newSession();
+    const photo = await readyPhoto(sessionId);
+    const pending = await startUpload(sessionId, { contentType: "image/jpeg", bytes: 5000 });
+    await fetch(`${pending.json.upload.url}?offset=0`, {
+      method: "POST",
+      headers: { "x-cci-token": pending.json.upload.token },
+      body: jpeg(5000).subarray(0, 1000),
+    });
+
+    const deleted = await h.call(`/api/admin/sessions/${sessionId}`, {
+      method: "DELETE",
+      as: MANAGER,
+    });
+    expect(deleted.status).toBe(204);
+    expect((await h.call(`/api/admin/sessions/${sessionId}`, { as: MANAGER })).status).toBe(404);
+    const rows = await h.db
+      .prepare("SELECT COUNT(*) AS n FROM session_media WHERE session_id = ?1")
+      .bind(sessionId)
+      .first<{ n: number }>();
+    expect(rows?.n).toBe(0);
+    const trash = await h.call("/api/admin/media/trash", { as: ADMIN });
+    expect(trash.json.map((t: { name: string }) => t.name)).toContain(fileName(photo));
+    expect(existsSync(join(dir, "partial", `${fileName(pending.json.media)}.part`))).toBe(false);
+
+    // Its session is gone, so the photo can't come back on its own.
+    const restore = await h.call("/api/admin/media/restore", {
+      method: "POST",
+      as: ADMIN,
+      body: { fileName: fileName(photo) },
+    });
+    expect(restore.status).toBe(409);
+  });
+
+  it("keeps the session when its media can't be trashed", async () => {
+    const { sessionId } = await newSession();
+    await readyPhoto(sessionId);
+    mediaHostDown = true;
+    try {
+      const deleted = await h.call(`/api/admin/sessions/${sessionId}`, {
+        method: "DELETE",
+        as: MANAGER,
+      });
+      expect(deleted.status).toBe(502);
+      expect(deleted.json.error).toBe("Couldn't reach the photo and video storage. Try again.");
+    } finally {
+      mediaHostDown = false;
+    }
+    expect((await h.call(`/api/admin/sessions/${sessionId}`, { as: MANAGER })).status).toBe(200);
+    expect(
+      (await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER })).json,
+    ).toHaveLength(1);
+  });
+
+  it("deletes a session without media even while uploads aren't set up", async () => {
+    const { sessionId } = await newSession();
+    const deleted = await h.call(`/api/admin/sessions/${sessionId}`, {
+      method: "DELETE",
+      as: MANAGER,
+      envOverrides: { MEDIA_ORIGIN: "" },
+    });
+    expect(deleted.status).toBe(204);
+  });
+
+  it("won't replace a season that has media, and the database backs that up", async () => {
+    const { personaId, sessionId } = await newSession("2026-12-08");
+    await readyPhoto(sessionId);
+    const replace = (year: number) =>
+      h.call(`/api/admin/personas/${personaId}/sessions/import`, {
+        method: "POST",
+        as: MANAGER,
+        body: {
+          replaceYear: year,
+          sessions: [
+            {
+              date: `${year}-01-05`,
+              venue: "Aria",
+              game: "Craps",
+              buyInCents: 100,
+              colorUpCents: 200,
+            },
+          ],
+        },
+      });
+    const refused = await replace(2026);
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toMatch(/^The 2026 season has photos or videos/);
+    expect((await replace(2025)).status).toBe(201);
+
+    await expect(
+      h.db.prepare("DELETE FROM sessions WHERE id = ?1").bind(sessionId).run(),
+    ).rejects.toThrow(/FOREIGN KEY constraint failed/);
+  });
+});
+
+describe("daily cleanup", () => {
+  it("drops abandoned uploads and empties week-old trash", async () => {
+    const { sessionId } = await newSession();
+    const abandoned = await startUpload(sessionId, { contentType: "image/jpeg", bytes: 5000 });
+    await h.db
+      .prepare("UPDATE session_media SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1")
+      .bind(abandoned.json.media.id)
+      .run();
+    const fresh = await startUpload(sessionId, { contentType: "image/jpeg", bytes: 5000 });
+    const old = await readyPhoto(sessionId);
+    await h.call(`/api/admin/media/${old.id}`, { method: "DELETE", as: MANAGER });
+    const eightDaysAgo = new Date(Date.now() - 8 * 24 * 3600 * 1000);
+    utimesSync(join(dir, "trash", fileName(old)), eightDaysAgo, eightDaysAgo);
+
+    const summary = await cleanUpMedia(h.env);
+    expect(summary).toMatchObject({ abandonedUploads: 1 });
+    const ids = (await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER })).json.map(
+      (m: { id: string }) => m.id,
+    );
+    expect(ids).toEqual([fresh.json.media.id]);
+    const trash = await h.call("/api/admin/media/trash", { as: ADMIN });
+    expect(trash.json.map((t: { name: string }) => t.name)).not.toContain(fileName(old));
+  });
+
+  it("does nothing while uploads aren't set up", async () => {
+    expect(await cleanUpMedia({ ...h.env, MEDIA_ORIGIN: "" })).toEqual({ skipped: true });
+  });
+});

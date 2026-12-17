@@ -6,3 +6,8 @@ ADMIN_EMAILS=you@example.com
 # Lets you use the admin API locally without Cloudflare Access.
 # Honored ONLY for requests to localhost/127.0.0.1, and never set in production.
 DEV_AUTH_EMAIL=you@example.com
+
+# Photos and videos (README → Photos and videos). `npm run media:key -- --dev` fills these in
+# with a local-only key; `npm run media:dev` then runs a stand-in media host on port 8790.
+MEDIA_ORIGIN=http://localhost:8790
+MEDIA_SIGNING_KEY=

@@ -228,3 +228,108 @@ export type PersonaInput = z.infer<typeof personaInputSchema>;
 export type PersonaPatch = z.infer<typeof personaPatchSchema>;
 export type VenueInput = z.infer<typeof venueInputSchema>;
 export type VenuePatch = z.infer<typeof venuePatchSchema>;
+
+// ---------------------------------------------------------------- photos and videos
+// Proof for a session: a shot of the rack, a clip of the color-up. The files live on the
+// media host (media-host/); the admin API hands out signed tickets to upload them there.
+
+/** At most this many photos and videos per session, in any mix (unfinished uploads count). */
+export const MAX_MEDIA_PER_SESSION = 10;
+/** Photos are shrunk in the browser to about 1 MB before upload; this is a generous ceiling. */
+export const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
+/** About a minute of 4K iPhone video. */
+export const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
+/** Uploads are sent in pieces of this size, so a dropped connection resumes, not restarts. */
+export const MEDIA_CHUNK_BYTES = 4 * 1024 * 1024;
+
+export const MEDIA_CONTENT_TYPES = ["image/jpeg", "video/mp4", "video/quicktime"] as const;
+export type MediaContentType = (typeof MEDIA_CONTENT_TYPES)[number];
+export type MediaKind = "photo" | "video";
+
+/** What each accepted file type is stored as. Photos are always converted to JPEG first. */
+export const MEDIA_TYPES: Record<
+  MediaContentType,
+  { kind: MediaKind; ext: "jpg" | "mp4" | "mov"; maxBytes: number }
+> = {
+  "image/jpeg": { kind: "photo", ext: "jpg", maxBytes: MAX_PHOTO_BYTES },
+  "video/mp4": { kind: "video", ext: "mp4", maxBytes: MAX_VIDEO_BYTES },
+  "video/quicktime": { kind: "video", ext: "mov", maxBytes: MAX_VIDEO_BYTES },
+};
+
+/** A media id: 22 characters of base64url (16 random bytes). */
+export const mediaIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/, "Invalid media id");
+/** A media file's name on the media host: <id>.<ext>. */
+export const mediaFileNameSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{22}\.(jpg|mp4|mov)$/, "Invalid file name");
+
+/** As the phone recorded it: local time, with its UTC offset when the phone saved one. */
+const takenAtSchema = z
+  .string()
+  .regex(
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?$/,
+    "Use a date and time like 2026-12-08T23:41:05-08:00",
+  );
+
+export const mediaInputSchema = z
+  .object({
+    contentType: z.enum(MEDIA_CONTENT_TYPES, "Photos must be JPEG; videos MP4 or MOV"),
+    /** The exact size of the file that will be uploaded. */
+    bytes: z.int().positive(),
+    width: z.int().positive().max(20_000).nullable().optional(),
+    height: z.int().positive().max(20_000).nullable().optional(),
+    durationSeconds: z.number().min(0).max(3600).nullable().optional(),
+    takenAt: takenAtSchema.nullable().optional(),
+  })
+  .superRefine(({ contentType, bytes }, ctx) => {
+    const { kind, maxBytes } = MEDIA_TYPES[contentType];
+    if (bytes > maxBytes) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["bytes"],
+        message: `${kind === "photo" ? "Photos" : "Videos"} can be up to ${maxBytes / 1024 / 1024} MB`,
+      });
+    }
+  });
+
+export const mediaOrderSchema = z.object({
+  ids: z.array(mediaIdSchema).min(1).max(MAX_MEDIA_PER_SESSION),
+});
+export const mediaRestoreSchema = z.object({ fileName: mediaFileNameSchema });
+
+export const adminMediaSchema = z.object({
+  id: mediaIdSchema,
+  sessionId: id,
+  kind: z.enum(["photo", "video"]),
+  /** Where the finished file is served. */
+  url: z.string(),
+  bytes: z.int(),
+  width: z.int().nullable(),
+  height: z.int().nullable(),
+  durationSeconds: z.number().nullable(),
+  takenAt: z.string().nullable(),
+  /** 'pending' until the whole file has arrived on the media host. */
+  status: z.enum(["pending", "ready"]),
+  sortOrder: z.int(),
+  uploadedBy: z.string(),
+  createdAt: z.string(),
+});
+
+/** How to send a file to the media host: in pieces, each POSTed to `url` with the token. */
+export const mediaUploadSchema = z.object({
+  url: z.string(),
+  token: z.string(),
+  bytes: z.int(),
+  chunkBytes: z.int(),
+  expiresAt: z.string(),
+});
+
+export const mediaListResponseSchema = z.array(adminMediaSchema);
+export const mediaCreatedResponseSchema = z.object({
+  media: adminMediaSchema,
+  upload: mediaUploadSchema,
+});
+
+export type MediaInput = z.infer<typeof mediaInputSchema>;
+export type AdminMedia = z.infer<typeof adminMediaSchema>;
+export type MediaUpload = z.infer<typeof mediaUploadSchema>;

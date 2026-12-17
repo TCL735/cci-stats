@@ -33,6 +33,13 @@ jobs:
         run: npx wrangler types --strict-vars=false --check
       - run: npm run typecheck
       - run: npx biome ci .
+      # The media host (media-host/) is PHP. The runner's PHP must have sodium, and its tests
+      # (media-host/receiver.test.ts) refuse to skip the PHP receiver in CI.
+      - name: PHP syntax and extensions for the media host
+        run: |
+          php --version
+          php -r 'exit(extension_loaded("sodium") ? 0 : 1);'
+          for f in media-host/web/*.php media-host/cci-media/*.php; do php -l "$f"; done
       - run: npm test
       - run: npm run build
 
