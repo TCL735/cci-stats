@@ -110,7 +110,9 @@ Everything is public by default, and hiding is a data change, never a code chang
 | a single session        | `sessions.is_public = 0`                  |
 
 The public API filters all of these in SQL, so hidden data never leaves the database.
-The site shows whatever the public API returns.
+The site shows whatever the public API returns. A session's photos and videos follow the
+session: hide it (or its season, or its persona) and they're hidden too. Only finished uploads
+are listed, and never who uploaded them.
 
 ## API
 
@@ -119,7 +121,7 @@ Public (cached at the edge; any change to the data refreshes the cache immediate
 ```
 GET /api/personas                         public personas with per-season totals
 GET /api/personas/:slug                   one persona
-GET /api/personas/:slug/seasons/:year     a season's sessions
+GET /api/personas/:slug/seasons/:year     a season's sessions, each with its photos and videos
 GET /api/health
 ```
 
@@ -205,8 +207,13 @@ Proof for a session: a photo of the rack, a short video of the color-up. Up to 1
 photos and videos mixed. Photos are shrunk in the browser to about 1 MB; videos can be up to
 250 MB (about a minute of 4K). Before upload, the portal removes the location (GPS) the phone
 stored in the file and keeps the time it was taken. The portal shows the upload screens only
-once uploads are set up (`MEDIA_ORIGIN`). _Status: the API, storage, media host and the
-portal's upload screens are built; the public viewer comes next._
+once uploads are set up (`MEDIA_ORIGIN`). _Status: everything is built; uploads go live once
+the media host is set up (below)._
+
+**On the public site,** a season's sessions table gets a **Proof** column ("1 photo and 1
+video") whenever a session has any. It opens them full screen, one at a time, with when each
+was taken; Escape, the Close button or a tap outside closes it
+(`src/features/season/MediaViewer.tsx`).
 
 **In the browser, before upload** (`src/admin/media/`):
 

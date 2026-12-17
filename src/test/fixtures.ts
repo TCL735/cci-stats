@@ -1,8 +1,9 @@
-import type { PersonaSummary, SeasonResponse, Session } from "../../shared/schema";
+import type { PersonaSummary, SeasonResponse, SeasonSession } from "../../shared/schema";
 
 let nextId = 1;
 
-export function session(overrides: Partial<Session> = {}): Session {
+/** A session as a season page gets it (with no photos or videos unless given some). */
+export function session(overrides: Partial<SeasonSession> = {}): SeasonSession {
   return {
     id: nextId++,
     date: "2025-01-17",
@@ -18,6 +19,7 @@ export function session(overrides: Partial<Session> = {}): Session {
     floorGrade: null,
     bonus: null,
     notes: null,
+    media: [],
     ...overrides,
   };
 }

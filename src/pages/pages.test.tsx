@@ -1,7 +1,8 @@
 // Route-level tests: real router, real pages, with the API mocked at the fetch boundary.
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PublicMedia, SeasonResponse } from "../../shared/schema";
 import { routes } from "../router";
 import { defined, season2025, tenTon } from "../test/fixtures";
 
@@ -67,7 +68,7 @@ describe("capitals", () => {
     renderAt("/");
     await screen.findByRole("heading", { name: "Ten Ton is Number 1" });
     expect(screen.getByRole("banner")).toHaveClass("uppercase");
-    expect(screen.getByRole("main")).toHaveClass("uppercase");
+    expect(screen.getByRole("main")).toHaveClass("uppercase", "[&_button]:uppercase");
     expect(screen.getByRole("contentinfo")).toHaveClass("uppercase");
   });
 });
@@ -107,5 +108,62 @@ describe("season page", () => {
     mockApi({});
     renderAt("/ten-ton/2023");
     expect(await screen.findByRole("heading", { name: "Nothing to see here" })).toBeInTheDocument();
+  });
+});
+
+describe("photos and videos on a season page", () => {
+  const photo: PublicMedia = {
+    kind: "photo",
+    url: "https://media.cci.vegas/files/pppppppppppppppppppppp.jpg",
+    width: 2560,
+    height: 1920,
+    durationSeconds: null,
+    takenAt: "2025-01-17T23:05:00-08:00",
+  };
+  const video: PublicMedia = {
+    kind: "video",
+    url: "https://media.cci.vegas/files/vvvvvvvvvvvvvvvvvvvvvv.mov",
+    width: 1920,
+    height: 1080,
+    durationSeconds: 21.5,
+    takenAt: "2025-01-17T23:10:00-08:00",
+  };
+  const withProof: SeasonResponse = {
+    ...season2025,
+    sessions: season2025.sessions.map((s, i) => (i === 0 ? { ...s, media: [photo, video] } : s)),
+  };
+
+  it("opens a session's photos and videos from the Proof column", async () => {
+    mockApi({ "/api/personas/ten-ton/seasons/2025": withProof });
+    renderAt("/ten-ton/2025");
+    const table = await screen.findByRole("table");
+    expect(within(table).getByRole("columnheader", { name: "Proof" })).toBeInTheDocument();
+    const proof = within(table).getByRole("button", { name: "1 photo and 1 video" });
+    fireEvent.click(proof);
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Photos and videos from Aria, Jan 17, 2025",
+    });
+    expect(
+      within(dialog).getByRole("img", { name: "Photo 1 of 2 from Aria, Jan 17, 2025" }),
+    ).toHaveAttribute("src", photo.url);
+    expect(within(dialog).getByText("Taken Jan 17, 2025, 11:05 PM ·")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "← Previous" })).toBeDisabled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next →" }));
+    expect(dialog.querySelector("video")).toHaveAttribute("src", video.url);
+    expect(within(dialog).getByText("0:22 ·")).toBeInTheDocument();
+    expect(within(dialog).getByText("2 of 2")).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(proof).toHaveFocus(); // back where they were
+  });
+
+  it("has no Proof column when no session has any", async () => {
+    mockApi({ "/api/personas/ten-ton/seasons/2025": season2025 });
+    renderAt("/ten-ton/2025");
+    const table = await screen.findByRole("table");
+    expect(within(table).queryByRole("columnheader", { name: "Proof" })).toBeNull();
   });
 });

@@ -152,3 +152,94 @@ describe("public visibility", () => {
     expect(headers.get("cache-control")).toBe("public, max-age=60");
   });
 });
+
+describe("photos and videos on season pages", () => {
+  const MEDIA = { MEDIA_ORIGIN: "https://media.example", MEDIA_SIGNING_KEY: "unused-here" };
+
+  /** A persona with a public and a hidden session in 2026, each with media rows. */
+  async function seedWithMedia(slug: string) {
+    await h.db
+      .prepare("INSERT INTO personas (slug, display_name) VALUES (?1, ?2)")
+      .bind(slug, slug.toUpperCase())
+      .run();
+    await h.db.prepare("INSERT OR IGNORE INTO venues (name) VALUES ('Test Casino')").run();
+    const session = h.db.prepare(
+      `INSERT INTO sessions (persona_id, venue_id, date, game, buy_in_cents, color_up_cents, is_public)
+       VALUES ((SELECT id FROM personas WHERE slug = ?1), (SELECT id FROM venues WHERE name = 'Test Casino'),
+               ?2, '$15 Craps', 10000, 20000, ?3) RETURNING id`,
+    );
+    const [shown, hidden] = await h.db.batch<{ id: number }>([
+      session.bind(slug, "2026-04-01", 1),
+      session.bind(slug, "2026-04-02", 0),
+    ]);
+    const shownId = shown?.results[0]?.id;
+    const hiddenId = hidden?.results[0]?.id;
+    const media = h.db.prepare(
+      `INSERT INTO session_media (id, session_id, kind, ext, bytes, width, height, duration_seconds,
+                                  taken_at, sort_order, status, uploaded_by)
+       VALUES (?1, ?2, ?3, ?4, 1000, ?5, ?6, ?7, ?8, ?9, ?10, 'someone@example.com')`,
+    );
+    const id = (c: string) => `${slug.replace(/[^a-z]/g, "")}${c}`.padEnd(22, c);
+    await h.db.batch([
+      media.bind(
+        id("v"),
+        shownId,
+        "video",
+        "mov",
+        1920,
+        1080,
+        21.5,
+        "2026-04-01T23:10:00-07:00",
+        1,
+        "ready",
+      ),
+      media.bind(
+        id("p"),
+        shownId,
+        "photo",
+        "jpg",
+        2560,
+        1920,
+        null,
+        "2026-04-01T23:05:00-07:00",
+        0,
+        "ready",
+      ),
+      media.bind(id("u"), shownId, "photo", "jpg", null, null, null, null, 2, "pending"),
+      media.bind(id("h"), hiddenId, "photo", "jpg", 100, 100, null, null, 0, "ready"),
+    ]);
+    return { id };
+  }
+
+  it("lists a public session's finished photos and videos, in order, with their URLs", async () => {
+    const { id } = await seedWithMedia("proof-a");
+    const { json } = await h.call("/api/personas/proof-a/seasons/2026", { envOverrides: MEDIA });
+    expect(json.sessions).toHaveLength(1); // the hidden session, and so its photo, stays out
+    expect(json.sessions[0].media).toEqual([
+      {
+        kind: "photo",
+        url: `https://media.example/files/${id("p")}.jpg`,
+        width: 2560,
+        height: 1920,
+        durationSeconds: null,
+        takenAt: "2026-04-01T23:05:00-07:00",
+      },
+      {
+        kind: "video",
+        url: `https://media.example/files/${id("v")}.mov`,
+        width: 1920,
+        height: 1080,
+        durationSeconds: 21.5,
+        takenAt: "2026-04-01T23:10:00-07:00",
+      },
+    ]);
+    // Nothing about who uploaded it, nor the unfinished upload.
+    expect(JSON.stringify(json)).not.toMatch(/someone@example\.com|uuuu/);
+  });
+
+  it("lists none while uploads aren't set up", async () => {
+    await seedWithMedia("proof-b");
+    const { json } = await h.call("/api/personas/proof-b/seasons/2026");
+    expect(json.sessions[0].media).toEqual([]);
+  });
+});
