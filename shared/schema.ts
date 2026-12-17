@@ -126,6 +126,8 @@ export const meResponseSchema = z.object({
   email: z.string(),
   isAdmin: z.boolean(),
   personas: z.array(adminPersonaSchema),
+  /** Whether photo and video uploads are set up (the portal hides them until they are). */
+  mediaUploads: z.boolean().default(false),
 });
 
 export const adminSessionsResponseSchema = z.array(adminSessionSchema);

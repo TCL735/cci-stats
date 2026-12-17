@@ -86,7 +86,8 @@ export function adminRoutes(options: AppOptions) {
       .get("/me", async (c) => {
         const { email, isAdmin: admin } = c.var.identity;
         const personas = await db.listPersonas(c.env.DB, admin ? {} : { managedBy: email });
-        return c.json({ email, isAdmin: admin, personas });
+        const mediaUploads = mediaHost(c.env, options.mediaFetch) !== null;
+        return c.json({ email, isAdmin: admin, personas, mediaUploads });
       })
 
       // ---------------------------------------------------------------- personas

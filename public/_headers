@@ -8,9 +8,12 @@
 # carries a version suffix (/beacon.min.js/v…) that an exact-file rule wouldn't match.
 # Inline *styles* are allowed because ECharts positions and styles its tooltip with them;
 # that's low-risk, and all user text is escaped.
+# Session photos and videos live on the media host, https://media.cci.vegas (media-host/):
+# pages show them (img-src, media-src) and the admin portal uploads to it (connect-src).
+# blob: is for the portal's previews of files picked on the device, before upload.
 
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://media.cci.vegas; media-src 'self' blob: https://media.cci.vegas; font-src 'self'; connect-src 'self' https://media.cci.vegas; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
   Strict-Transport-Security: max-age=31536000
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY

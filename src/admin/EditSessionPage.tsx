@@ -4,6 +4,7 @@ import { Link, type LoaderFunctionArgs, useLoaderData, useNavigate } from "react
 import { yearOf } from "../../shared/dates";
 import { useMe } from "./AdminLayout";
 import { AdminApiError, adminApi } from "./api";
+import { MediaSection } from "./media/MediaViews";
 import { SessionFields } from "./SessionFields";
 import {
   type FieldErrors,
@@ -108,11 +109,13 @@ export function EditSessionPage() {
         </div>
       </form>
 
+      {me.mediaUploads && <MediaSection sessionId={session.id} />}
+
       <section className="mt-10 max-w-xl border-t border-line pt-6">
         <h2 className="mb-2 font-bold text-gold">Delete this session</h2>
         <p className="mb-3 text-sm">
           To keep it but take it off the public site, untick “Show this session on the public site”
-          instead.
+          instead.{me.mediaUploads && " Its photos and videos are deleted with it."}
         </p>
         <ConfirmButton
           label="Delete session"
