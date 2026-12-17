@@ -82,13 +82,19 @@ async function startPhp(): Promise<Target> {
     stdio: "ignore",
   });
   const origin = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 50; i++) {
+  let probe = "";
+  for (let i = 0; i < 50 && !probe; i++) {
     try {
-      await fetch(`${origin}/upload.php`);
-      break;
+      probe = await (await fetch(`${origin}/upload.php`)).text();
     } catch {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+  }
+  // Without a ticket the receiver must refuse in JSON. Anything else (a PHP warning or error
+  // printed into the page) would break every test below, so show it in full instead.
+  if (probe !== '{"error":"Invalid token"}') {
+    server.kill();
+    throw new Error(`The PHP receiver answered unexpectedly:\n${probe.slice(0, 2000)}`);
   }
   return {
     origin,
