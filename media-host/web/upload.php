@@ -6,9 +6,11 @@
 //   GET                         how much has arrived, to resume after a dropped connection
 //   POST ?offset=N  (raw body)  the next piece, which must start exactly where the last ended
 //
-// Both answer {"received": <bytes so far>, "complete": <whole file arrived?>}. When the last
-// piece lands, the file is checked (is it really a JPEG / MP4 / QuickTime file?) and moved to
-// files/, where it is served.
+// Both answer {"received": bytes so far, "complete": true once the whole file is here}. When
+// the last piece lands, the file is checked (is it really a JPEG, MP4 or QuickTime file) and
+// moved to files/, where it is served.
+// (Never write a question mark followed by ">" in this file, even in a comment: PHP reads it
+// as the end of the code and sends the rest to the browser as text.)
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/cci-media/lib.php';
