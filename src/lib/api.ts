@@ -2,6 +2,7 @@
 // contract mismatch fails loudly here instead of rendering garbage.
 import type { z } from "zod";
 import {
+  homeResponseSchema,
   type PersonaSummary,
   personaResponseSchema,
   personasResponseSchema,
@@ -32,6 +33,10 @@ async function getJson<S extends z.ZodType>(
 }
 
 export const api = {
+  /** The home page: its introduction and the public trackers. */
+  home(signal?: AbortSignal): Promise<{ intro: string; personas: PersonaSummary[] }> {
+    return getJson("/api/home", homeResponseSchema, signal);
+  },
   async personas(signal?: AbortSignal): Promise<PersonaSummary[]> {
     return (await getJson("/api/personas", personasResponseSchema, signal)).personas;
   },

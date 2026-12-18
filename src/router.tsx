@@ -53,6 +53,13 @@ const adminRoute: RouteObject = {
           },
         },
         {
+          path: "home-page",
+          lazy: async () => {
+            const m = await portal();
+            return { Component: m.HomeTextPage, loader: m.homeTextLoader };
+          },
+        },
+        {
           path: "sessions/:id",
           lazy: async () => {
             const m = await portal();

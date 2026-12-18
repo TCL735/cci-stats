@@ -6,6 +6,7 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
 import {
+  homeTextInputSchema,
   managersInputSchema,
   mediaIdSchema,
   mediaInputSchema,
@@ -25,6 +26,7 @@ import type { AppContext, AppOptions } from "../app";
 import { authenticate, isAdmin } from "../auth";
 import * as db from "../db/admin";
 import * as media from "../db/media";
+import { getHomeText, setHomeText } from "../db/siteText";
 import { idParam, notFound, readJson, yearParam } from "../http";
 import { type MediaHost, mediaHost } from "../media/host";
 
@@ -305,6 +307,16 @@ export function adminRoutes(options: AppOptions) {
         await host.trash([{ name: media.fileName(row), meta, uploadId: row.upload_id }]);
         await media.deleteMedia(c.env.DB, [row.id]);
         return c.body(null, 204);
+      })
+
+      // ---------------------------------------------------------------- site text
+      // Anyone signed in can read it (it's on the public home page); only admins change it.
+      .get("/home-text", async (c) => c.json(await getHomeText(c.env.DB)))
+      .put("/home-text", async (c) => {
+        requireAdmin(c);
+        const { intro } = await readJson(c, homeTextInputSchema);
+        await setHomeText(c.env.DB, intro, c.var.identity.email);
+        return c.json(await getHomeText(c.env.DB));
       })
 
       // ---------------------------------------------------------------- venues

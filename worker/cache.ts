@@ -16,8 +16,9 @@ const EDGE_MAX_AGE = 7 * 24 * 60 * 60; // old versions simply age out
  * and without this the new code would keep serving them until the next data change.
  * 2: personas gained winColor/lossColor.
  * 3: season sessions gained media (photos and videos).
+ * 4: GET /api/home added (the home page's editable introduction).
  */
-const RESPONSE_SHAPE = 3;
+const RESPONSE_SHAPE = 4;
 
 export async function dataVersion(db: D1Database): Promise<number> {
   const row = await db.prepare("SELECT version FROM data_version WHERE id = 1").first<{

@@ -16,6 +16,8 @@ import {
   adminPersonaSchema,
   adminSessionSchema,
   adminSessionsResponseSchema,
+  type HomeText,
+  homeTextSchema,
   type ImportResponse,
   importResponseSchema,
   type MediaInput,
@@ -200,5 +202,13 @@ export const adminApi = {
   },
   updateVenue(id: number, patch: VenuePatch): Promise<Venue> {
     return send("PATCH", `/venues/${id}`, patch, venueSchema);
+  },
+
+  // ---------------------------------------------------------------- site text
+  homeText(signal?: AbortSignal): Promise<HomeText> {
+    return get("/home-text", homeTextSchema, signal);
+  },
+  saveHomeText(intro: string): Promise<HomeText> {
+    return send("PUT", "/home-text", { intro }, homeTextSchema);
   },
 };

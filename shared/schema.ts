@@ -103,6 +103,11 @@ export const seasonSessionSchema = sessionSchema.extend({
 });
 
 export const personasResponseSchema = z.object({ personas: z.array(personaSummarySchema) });
+/** The home page: its introduction (admins edit it; see homeTextInputSchema) and trackers. */
+export const homeResponseSchema = z.object({
+  intro: z.string(),
+  personas: z.array(personaSummarySchema),
+});
 export const personaResponseSchema = z.object({ persona: personaSummarySchema });
 export const seasonResponseSchema = z.object({
   persona: personaSummarySchema,
@@ -251,6 +256,52 @@ export type PersonaInput = z.infer<typeof personaInputSchema>;
 export type PersonaPatch = z.infer<typeof personaPatchSchema>;
 export type VenueInput = z.infer<typeof venueInputSchema>;
 export type VenuePatch = z.infer<typeof venuePatchSchema>;
+
+// ---------------------------------------------------------------- site text
+// Text on the site that admins edit in the portal instead of in the code.
+
+/** The home page's introduction, under its heading. About 270 characters to start with. */
+export const HOME_INTRO_MAX = 2000;
+
+/** Tidies what was typed: one kind of line break, no blank lines at either end, and at most
+ * one blank line between paragraphs. */
+export function tidyText(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+$/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** Paragraphs are separated by a blank line; a single line break stays a line break. */
+export function paragraphs(text: string): string[] {
+  return tidyText(text)
+    .split("\n\n")
+    .filter((p) => p.length > 0);
+}
+
+export const homeTextInputSchema = z.object({
+  intro: z
+    .string()
+    .transform(tidyText)
+    .pipe(
+      z
+        .string()
+        .max(
+          HOME_INTRO_MAX,
+          `The text can be up to ${HOME_INTRO_MAX.toLocaleString("en-US")} characters`,
+        ),
+    ),
+});
+
+export const homeTextSchema = z.object({
+  intro: z.string(),
+  updatedAt: z.string(),
+  /** Who saved it last; null for the text the site started with. */
+  updatedBy: z.string().nullable(),
+});
+
+export type HomeText = z.infer<typeof homeTextSchema>;
 
 // ---------------------------------------------------------------- photos and videos
 // Proof for a session: a shot of the rack, a clip of the color-up. The files live in

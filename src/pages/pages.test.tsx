@@ -33,7 +33,7 @@ afterEach(() => {
 
 describe("home page", () => {
   it("lists public personas with their latest season", async () => {
-    mockApi({ "/api/personas": { personas: [tenTon] } });
+    mockApi({ "/api/home": { intro: "Follow all of my bankrolls.", personas: [tenTon] } });
     renderAt("/");
     const heading = await screen.findByRole("heading", { name: "Ten Ton is Number 1" });
     const card = defined(heading.closest("li"), "persona card");
@@ -42,12 +42,35 @@ describe("home page", () => {
       "href",
       "/ten-ton/2024",
     );
+    expect(screen.getByText("Follow all of my bankrolls.")).toBeInTheDocument();
+  });
+
+  it("shows the introduction admins wrote, a paragraph per blank line", async () => {
+    mockApi({
+      "/api/home": {
+        intro: "First paragraph,\nwith a line break.\n\nSecond paragraph.",
+        personas: [tenTon],
+      },
+    });
+    renderAt("/");
+    const first = await screen.findByText(/First paragraph,/);
+    expect(first.tagName).toBe("P");
+    expect(first.textContent).toBe("First paragraph,\nwith a line break.");
+    expect(first).toHaveClass("whitespace-pre-line");
+    expect(screen.getByText("Second paragraph.").tagName).toBe("P");
+  });
+
+  it("shows just the heading when the introduction is empty", async () => {
+    mockApi({ "/api/home": { intro: "", personas: [tenTon] } });
+    renderAt("/");
+    const heading = await screen.findByRole("heading", { name: "Color Comin' In" });
+    expect(heading.nextElementSibling).toBeNull();
   });
 });
 
 describe("site header", () => {
   it("has CCI.Vegas and Trackers (both the trackers list), then Admin", async () => {
-    mockApi({ "/api/personas": { personas: [tenTon] } });
+    mockApi({ "/api/home": { intro: "Follow all of my bankrolls.", personas: [tenTon] } });
     renderAt("/");
     await screen.findByRole("heading", { name: "Ten Ton is Number 1" });
     const header = screen.getByRole("banner");
@@ -64,7 +87,7 @@ describe("site header", () => {
 
 describe("capitals", () => {
   it("puts the whole public site in capitals, like casinotears.vegas", async () => {
-    mockApi({ "/api/personas": { personas: [tenTon] } });
+    mockApi({ "/api/home": { intro: "Follow all of my bankrolls.", personas: [tenTon] } });
     renderAt("/");
     await screen.findByRole("heading", { name: "Ten Ton is Number 1" });
     expect(screen.getByRole("banner")).toHaveClass("uppercase");
