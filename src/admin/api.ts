@@ -168,7 +168,7 @@ export const adminApi = {
   },
 
   // ---------------------------------------------------------------- photos and videos
-  // The files go straight to the media host (see media/upload.ts); these manage the list.
+  // The files go straight to storage (see media/upload.ts); these manage the list.
   media(sessionId: number, signal?: AbortSignal): Promise<AdminMedia[]> {
     return get(`/sessions/${sessionId}/media`, mediaListResponseSchema, signal);
   },

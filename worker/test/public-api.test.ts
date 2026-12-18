@@ -154,7 +154,11 @@ describe("public visibility", () => {
 });
 
 describe("photos and videos on season pages", () => {
-  const MEDIA = { MEDIA_ORIGIN: "https://media.example", MEDIA_SIGNING_KEY: "unused-here" };
+  const MEDIA = {
+    MEDIA_BUCKET_URL: "https://storage.example/cci-media",
+    MEDIA_S3_ACCESS_KEY_ID: "unused-here",
+    MEDIA_S3_SECRET_ACCESS_KEY: "unused-here",
+  };
 
   /** A persona with a public and a hidden session in 2026, each with media rows. */
   async function seedWithMedia(slug: string) {
@@ -218,7 +222,7 @@ describe("photos and videos on season pages", () => {
     expect(json.sessions[0].media).toEqual([
       {
         kind: "photo",
-        url: `https://media.example/files/${id("p")}.jpg`,
+        url: `https://storage.example/cci-media/files/${id("p")}.jpg`,
         width: 2560,
         height: 1920,
         durationSeconds: null,
@@ -226,7 +230,7 @@ describe("photos and videos on season pages", () => {
       },
       {
         kind: "video",
-        url: `https://media.example/files/${id("v")}.mov`,
+        url: `https://storage.example/cci-media/files/${id("v")}.mov`,
         width: 1920,
         height: 1080,
         durationSeconds: 21.5,

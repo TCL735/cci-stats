@@ -15,10 +15,10 @@ export default defineConfig({
         },
       },
       {
-        // The media host (PHP on DreamHost, plus its Node stand-in), over real HTTP.
+        // The stand-in for the photo and video storage (fake-s3/), used by dev and tests.
         test: {
-          name: "media-host",
-          include: ["media-host/**/*.test.ts"],
+          name: "fake-s3",
+          include: ["fake-s3/**/*.test.ts"],
           environment: "node",
         },
       },

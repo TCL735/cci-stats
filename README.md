@@ -18,9 +18,9 @@ Live at **https://cci.vegas**.
                     ├── public:  read-only, edge-cached, returns only public data
                     ├── admin:   create/edit/delete, behind Cloudflare Access sign-in
                     └── D1 database (SQLite): personas, sessions, venues, media list
- Browser ──► media.cci.vegas (DreamHost)    session photos and videos (media-host/):
-              ├── /upload.php               uploads, only with a ticket the Worker signed
-              └── /files/*                  the finished files
+ Browser ──► DreamObjects bucket (DreamHost)   session photos and videos:
+              ├── PUT parts     uploads, only through links the Worker signed
+              └── files/*       the finished files
 ```
 
 | Piece        | Choice                                                                    |
@@ -42,8 +42,8 @@ src/          The React app: pages/, features/season/ (chart, table, summary), c
               admin/ (the admin portal, loaded only when someone opens /admin)
 migrations/   Database schema and data changes, applied in order
 public/       Static files: icons, images, _headers (security headers)
-media-host/   The photo and video server (PHP, on DreamHost) and its local stand-in
-scripts/      media-key.ts: makes the key pair the Worker and the media host share
+fake-s3/      A stand-in for the photo and video storage, for local dev and tests
+scripts/      media-setup.ts: sets up the storage bucket and checks it end to end
 ```
 
 ## Working on it locally
@@ -57,26 +57,26 @@ npm run db:migrate:local           # creates a local database with the 2024–20
 npm run dev                        # http://localhost:5173: app and API together
 ```
 
-For photo and video uploads, also run a stand-in media host (once: `npm run media:key -- --dev`,
-which puts a local-only key in `.dev.vars`):
+For photo and video uploads, also run the stand-in storage (`.dev.vars.example` has the
+settings that point the local API at it):
 
 ```sh
-npm run media:dev                  # http://localhost:8790, files in .wrangler/media-dev
+npm run media:dev                  # http://localhost:8790/cci-media, files in .wrangler/media-dev
 ```
 
 `npm run dev` runs the API inside the real Workers runtime against the local database.
 On localhost, `DEV_AUTH_EMAIL` in `.dev.vars` signs you into the admin API without Cloudflare
 Access.
 
-| Script               | What it does                                                               |
-| -------------------- | -------------------------------------------------------------------------- |
-| `npm run check`      | Everything CI runs: type-check, lint, tests, build                         |
-| `npm test`           | Unit, component and API tests (the API tests use a real local D1 database) |
-| `npm run lint:fix`   | Format and fix lint issues                                                 |
-| `npm run preview`    | Production build served locally, with production headers                   |
-| `npm run cf-typegen` | Regenerate `worker-configuration.d.ts` after changing `wrangler.jsonc`     |
-| `npm run media:dev`  | Stand-in media host for local photo and video uploads                      |
-| `npm run media:key`  | Media host key pair: `-- --dev` for `.dev.vars`, `-- --put` for production |
+| Script                | What it does                                                                 |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `npm run check`       | Everything CI runs: type-check, lint, tests, build                           |
+| `npm test`            | Unit, component and API tests (the API tests use a real local D1 database)   |
+| `npm run lint:fix`    | Format and fix lint issues                                                   |
+| `npm run preview`     | Production build served locally, with production headers                     |
+| `npm run cf-typegen`  | Regenerate `worker-configuration.d.ts` after changing `wrangler.jsonc`       |
+| `npm run media:dev`   | Stand-in storage for local photo and video uploads                           |
+| `npm run media:setup` | Set up the storage bucket and check it; `-- --put` stores the key as secrets |
 
 **Changing the database:** add a new file `migrations/000N_description.sql` (never edit an
 applied one), then run `npm run db:migrate:local`. CI applies it to production before
@@ -93,8 +93,8 @@ deploying.
 - **sessions**: one sitting: date, venue, game, buy-in, color-up and optional details (feature
   bet, hours, crew, dealer and floor grades, bonus, notes). Win/loss is always computed as
   color-up minus buy-in. A **trip** is all of a persona's sessions on one date.
-- **session_media**: a session's photos and videos (up to 10), as proof. The files are on the
-  media host; each row has the file's random id, type, size, when it was taken and its order.
+- **session_media**: a session's photos and videos (up to 10), as proof. The files are in the
+  storage bucket; each row has the file's random id, type, size, when it was taken and its order.
   A session can't be deleted while it has rows here (the foreign key refuses), so no delete
   can leave files behind. See [Photos and videos](#photos-and-videos).
 - Money is stored as integer cents. Dates are `YYYY-MM-DD`.
@@ -140,9 +140,9 @@ GET    /api/admin/sessions/:id                 PATCH, DELETE (its photos and vid
 GET    /api/admin/venues                       POST, PATCH /:id (admin)
 
 GET    /api/admin/sessions/:id/media           a session's photos and videos
-POST   /api/admin/sessions/:id/media           { "contentType", "bytes", ... } → pending item + upload ticket
+POST   /api/admin/sessions/:id/media           { "contentType", "bytes", ... } → pending item + part upload links
 PUT    /api/admin/sessions/:id/media/order     { "ids": [...] } every item, in the new order
-GET    /api/admin/media/:id/upload             a fresh ticket, to resume an upload later
+GET    /api/admin/media/:id/upload             fresh links for the missing parts, to resume
 POST   /api/admin/media/:id/complete           checks the whole file arrived → ready
 DELETE /api/admin/media/:id                    moves the file to the trash (kept 7 days)
 GET    /api/admin/media/trash                  (admin) what's in the trash
@@ -207,8 +207,8 @@ Proof for a session: a photo of the rack, a short video of the color-up. Up to 1
 photos and videos mixed. Photos are shrunk in the browser to about 1 MB; videos can be up to
 250 MB (about a minute of 4K). Before upload, the portal removes the location (GPS) the phone
 stored in the file and keeps the time it was taken. The portal shows the upload screens only
-once uploads are set up (`MEDIA_ORIGIN`). _Status: everything is built; uploads go live once
-the media host is set up (below)._
+once uploads are set up (`MEDIA_BUCKET_URL` and the storage key). _Status: everything is
+built; uploads go live once the bucket is set up (below)._
 
 **On the public site,** a season's sessions table gets a **Proof** column ("1 photo and 1
 video") whenever a session has any. It opens them full screen, one at a time, with when each
@@ -223,34 +223,35 @@ was taken; Escape, the Close button or a tap outside closes it
 - Videos keep every frame as recorded. Their location metadata (iPhone's
   `com.apple.quicktime.location.*` keys, Android's `©xyz`) is overwritten with spaces in place,
   so nothing in the file moves (`quicktime.ts`), and their creation date is read.
-- Files go up one at a time, in 4 MB pieces, with a progress bar. A dropped connection is
-  retried three times, resuming from what arrived; after that the item offers "Try again".
+- Files go up one at a time, in 8 MB parts, with a progress bar. A dropped connection is
+  retried three times, resending only the part that failed; after that the item offers
+  "Try again", which sends only the parts storage doesn't have yet.
 
-**Where the files live.** On the site owner's DreamHost server, at `media.cci.vegas`, which
-runs the small PHP app in [`media-host/`](media-host/README.md). Files are served straight
-from there; their bytes never pass through Cloudflare.
+**Where the files live.** In a DreamObjects bucket: DreamHost's S3-compatible object storage,
+on the site owner's DreamHost account (a separate service from their web hosting, whose terms
+don't allow serving files to a site hosted elsewhere). Visitors load files straight from the
+bucket; their bytes never pass through Cloudflare. The bucket holds `files/<name>` (readable by
+anyone; the names are 22 random characters) and `trash/<name>` (private).
 
-**How an upload works.**
+**How an upload works** (`worker/media/host.ts`, S3 calls in `worker/media/s3.ts`).
 
-1. The portal asks the API for a ticket (`POST /api/admin/sessions/:id/media`). The Worker
-   checks who's signed in, that they manage the tracker, and the limits, then saves a
-   _pending_ row and signs a ticket naming the file and its exact size.
-2. The browser sends the file straight to `media.cci.vegas/upload.php` in 4 MB pieces. If the
-   connection drops, it asks how much arrived and carries on from there.
-3. When the last piece lands, the media host checks the file really is a JPEG, MP4 or
-   QuickTime file and publishes it under `files/`. The portal then calls
-   `POST /api/admin/media/:id/complete`; the Worker asks the media host to confirm the file
-   is there, whole, and marks the row _ready_.
+1. The portal asks the API to add a file (`POST /api/admin/sessions/:id/media`). The Worker
+   checks who's signed in, that they manage the tracker, and the limits, saves a _pending_
+   row, starts a multipart upload in the bucket, and hands back a signed link for each part.
+2. The browser PUTs each part straight to the bucket with its link. Each link works for that
+   one part of that one file, for 6 hours. To resume later, `GET /api/admin/media/:id/upload`
+   gives fresh links for just the parts the bucket doesn't have.
+3. `POST /api/admin/media/:id/complete`: the Worker checks every part arrived at the right
+   size, has the bucket put the file together, checks its first bytes really are a JPEG, MP4
+   or QuickTime file, and marks the row _ready_. A file that fails the check is deleted.
 
-**Why the media host trusts the Worker.** Tickets are signed with an Ed25519 key. The Worker
-has the private key (secret `MEDIA_SIGNING_KEY`); the media host has only the public key, so
-it can check tickets but not make them, and nothing secret is ever copied to that server.
-Tickets last 6 hours; the Worker's own housekeeping requests, 60 seconds.
+**The storage key** stays with the Worker (secrets `MEDIA_S3_ACCESS_KEY_ID` and
+`MEDIA_S3_SECRET_ACCESS_KEY`). Browsers only ever get the signed links.
 
-**Deleting.** Deleting a photo, a video or a whole session moves the files to the media
-host's trash. Every night at 11:17 UTC the Worker's cron trigger (`worker/media/cleanup.ts`)
-has the media host empty trash older than 7 days, the same window as D1 Time Travel, and
-clears out uploads started over a day earlier and never finished.
+**Deleting.** Deleting a photo, a video or a whole session moves the files to the trash
+(cancelling any upload still in progress). Every night at 11:17 UTC the Worker's cron trigger
+(`worker/media/cleanup.ts`) empties trash older than 7 days, the same window as D1 Time
+Travel, and cancels uploads started over a day earlier and never finished.
 
 ### Undoing a delete
 
@@ -264,19 +265,20 @@ Within 7 days. There's no button yet; call the API as an admin (see [API](#api) 
   delete, which brings the session and its media rows back; then restore each file the same
   way (the rows already exist, so only the files move).
 
-### Setting up the media host (one time)
+### Setting up the storage (one time)
 
-1. **DreamHost** (whoever manages the account): add `media.cci.vegas` as a website with PHP
-   8.1+ and Let's Encrypt HTTPS, and a dedicated SSH user for it with our public SSH key.
-   Note the server's IP address.
-2. **DNS** (Cloudflare dashboard, zone `cci.vegas`): an `A` record `media` → that IP,
-   **DNS only** (grey cloud), so DreamHost serves it and issues the certificate.
-3. **Key:** `npm run media:key -- --put` in your own terminal. It stores a new private key as
-   the Worker's `MEDIA_SIGNING_KEY` secret (never shown) and prints the public key.
-4. **Install** `media-host/` on the server and put the public key in its `config.php`
-   ([media-host/README.md](media-host/README.md)).
-5. **Turn it on:** set `MEDIA_ORIGIN` to `https://media.cci.vegas` in `wrangler.jsonc` and
-   merge. Until then the media API answers 503 and the cron job does nothing.
+1. **DreamHost** (whoever manages the account): turn on DreamObjects, then create a
+   DreamObjects user and its access key. Note the cluster's S3 endpoint shown in the panel
+   (e.g. `https://s3.us-east-005.dream.io`).
+2. **Bucket and key:** in your own terminal, run
+   `npm run media:setup -- --bucket-url <endpoint>/<bucket name> --put` and type in the key
+   when asked (the secret part is hidden). It creates the bucket, lets the admin portal upload
+   from `https://cci.vegas`, checks a real upload, public read and the private trash end to end,
+   and stores the key as the Worker's secrets.
+3. **Turn it on:** set `MEDIA_BUCKET_URL` in `wrangler.jsonc` to the bucket URL, allow its
+   host in the content security policy (`img-src`, `media-src`, `connect-src` in
+   `public/_headers`), and merge. Until then the media API answers 503 and the cron job does
+   nothing.
 
 ## Deploying
 
@@ -327,7 +329,7 @@ Merge to `main`. CI checks everything, applies new migrations, and deploys.
 | Cloudflare Web Analytics             | Free                                                                                       |
 | DNS, TLS certificates, redirect rule | Free                                                                                       |
 | `cci.vegas` domain                   | Renewed yearly at DreamHost                                                                |
-| Photo and video storage              | On the site owner's existing DreamHost plan (`media.cci.vegas`)                            |
+| Photo and video storage              | DreamObjects on the site owner's DreamHost account: about 2.5¢/GB a month, 5¢/GB viewed    |
 | Daily media cleanup (cron trigger)   | Free                                                                                       |
 
 If usage ever outgrows the free plan, Workers Paid is about $5/month.
@@ -337,10 +339,11 @@ If usage ever outgrows the free plan, Workers Paid is about $5/month.
 - Admin API: Cloudflare Access in front; the Worker also verifies the Access token itself
   (signature, issuer, audience, expiry) and fails closed if Access isn't configured.
   No `*.workers.dev` or preview URLs exist that could bypass it.
-- Media host: accepts uploads only with a ticket the Worker signed (Ed25519; it holds only
-  the public key), for one file name the Worker chose and that file's exact size. It checks
-  each file's type by its first bytes and serves only names it could have produced, so
-  nothing uploaded can run as a script. Browsers may upload only from `https://cci.vegas`.
+- Photo and video storage: browsers can upload only through links the Worker signed, each
+  for one part of one file name the Worker chose, for 6 hours. The Worker checks each
+  finished file's size and its type by its first bytes, and serves it with a fixed media type
+  from a different site than cci.vegas, so nothing uploaded can run as a script there. Only
+  `https://cci.vegas` may upload from a browser (the bucket's CORS rule).
 - All SQL uses bound parameters. Input is validated with Zod (lengths, real dates, whole cents).
   Writes require `Content-Type: application/json`, which blocks cross-site form posts.
 - Strict Content-Security-Policy: no inline scripts, and the only third-party script is

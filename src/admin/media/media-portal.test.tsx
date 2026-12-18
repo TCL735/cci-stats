@@ -1,5 +1,5 @@
 // The portal's photo and video screens, through the real router and pages. The admin API is
-// faked at fetch; preparing files (canvas, video decoding) and the media host are faked too.
+// faked at fetch; preparing files (canvas, video decoding) and storage are faked too.
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminMedia } from "../../../shared/schema";
@@ -25,13 +25,9 @@ vi.mock("./prepare", async (importOriginal) => {
     }),
   };
 });
-// The media host accepts every piece and the file is whole after one.
+// Storage accepts every part.
 vi.mock("./transport", () => ({
-  sendChunk: vi.fn(async ({ offset, body }: { offset: number; body: Blob }) => ({
-    status: 200,
-    body: { received: offset + body.size, complete: true },
-  })),
-  uploadStatus: vi.fn(),
+  putPart: vi.fn(async () => ({ status: 200, text: "" })),
 }));
 
 beforeEach(() => {
@@ -64,10 +60,9 @@ function mediaApi(sessionId: number, stored: AdminMedia[], { failComplete = 0 } 
       return {
         media: item,
         upload: {
-          url: "https://media.cci.vegas/upload.php",
-          token: "t",
           bytes,
-          chunkBytes: 4_194_304,
+          partBytes: 8_388_608,
+          parts: [{ number: 1, url: "https://storage.example/cci-media/files/x?partNumber=1" }],
           expiresAt: "2026-12-06T12:00:00.000Z",
         },
       };
@@ -92,10 +87,9 @@ function mediaApi(sessionId: number, stored: AdminMedia[], { failComplete = 0 } 
       }),
     ),
     [`GET /media/${"new0".padEnd(22, "x")}/upload`]: () => ({
-      url: "https://media.cci.vegas/upload.php",
-      token: "t2",
       bytes: 500,
-      chunkBytes: 4_194_304,
+      partBytes: 8_388_608,
+      parts: [],
       expiresAt: "2026-12-06T12:00:00.000Z",
     }),
   };

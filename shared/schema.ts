@@ -253,8 +253,9 @@ export type VenueInput = z.infer<typeof venueInputSchema>;
 export type VenuePatch = z.infer<typeof venuePatchSchema>;
 
 // ---------------------------------------------------------------- photos and videos
-// Proof for a session: a shot of the rack, a clip of the color-up. The files live on the
-// media host (media-host/); the admin API hands out signed tickets to upload them there.
+// Proof for a session: a shot of the rack, a clip of the color-up. The files live in
+// S3-compatible object storage (DreamObjects); the admin API hands out signed links to
+// upload them there.
 
 /** At most this many photos and videos per session, in any mix (unfinished uploads count). */
 export const MAX_MEDIA_PER_SESSION = 10;
@@ -262,8 +263,11 @@ export const MAX_MEDIA_PER_SESSION = 10;
 export const MAX_PHOTO_BYTES = 20 * 1024 * 1024;
 /** About a minute of 4K iPhone video. */
 export const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
-/** Uploads are sent in pieces of this size, so a dropped connection resumes, not restarts. */
-export const MEDIA_CHUNK_BYTES = 4 * 1024 * 1024;
+/**
+ * Uploads are sent in parts of this size (the last one smaller), so a dropped connection
+ * resumes, not restarts. S3-style storage refuses parts under 5 MiB, except the last.
+ */
+export const MEDIA_PART_BYTES = 8 * 1024 * 1024;
 
 export const MEDIA_CONTENT_TYPES = ["image/jpeg", "video/mp4", "video/quicktime"] as const;
 export type MediaContentType = (typeof MEDIA_CONTENT_TYPES)[number];
@@ -281,7 +285,7 @@ export const MEDIA_TYPES: Record<
 
 /** A media id: 22 characters of base64url (16 random bytes). */
 export const mediaIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22}$/, "Invalid media id");
-/** A media file's name on the media host: <id>.<ext>. */
+/** A media file's name in storage: <id>.<ext>. */
 export const mediaFileNameSchema = z
   .string()
   .regex(/^[A-Za-z0-9_-]{22}\.(jpg|mp4|mov)$/, "Invalid file name");
@@ -331,19 +335,22 @@ export const adminMediaSchema = z.object({
   height: z.int().nullable(),
   durationSeconds: z.number().nullable(),
   takenAt: z.string().nullable(),
-  /** 'pending' until the whole file has arrived on the media host. */
+  /** 'pending' until the whole file has arrived in storage. */
   status: z.enum(["pending", "ready"]),
   sortOrder: z.int(),
   uploadedBy: z.string(),
   createdAt: z.string(),
 });
 
-/** How to send a file to the media host: in pieces, each POSTed to `url` with the token. */
+/**
+ * How to send a file to storage: part N is bytes (N-1)*partBytes up to N*partBytes, PUT to
+ * that part's signed url. Only the parts storage doesn't have yet are listed, so an upload
+ * that was cut off carries on where it stopped. No parts left: the file is all there.
+ */
 export const mediaUploadSchema = z.object({
-  url: z.string(),
-  token: z.string(),
   bytes: z.int(),
-  chunkBytes: z.int(),
+  partBytes: z.int(),
+  parts: z.array(z.object({ number: z.int().min(1), url: z.string() })),
   expiresAt: z.string(),
 });
 

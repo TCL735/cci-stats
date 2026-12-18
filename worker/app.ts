@@ -3,12 +3,13 @@ import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import type { JWTVerifyGetKey } from "jose";
 import { ValidationError } from "./http";
-import type { Fetcher } from "./media/host";
+import type { Fetcher, MediaEnv } from "./media/host";
 import { adminRoutes } from "./routes/admin";
 import { publicRoutes } from "./routes/public";
 
 /** Bindings, vars and secrets declared in wrangler.jsonc (types: `npm run cf-typegen`). */
-export type AppEnv = Env;
+/** The Worker's bindings, plus the storage key (optional secrets; see media/host.ts). */
+export type AppEnv = Env & MediaEnv;
 
 export interface Identity {
   email: string;
@@ -20,7 +21,7 @@ export type AppContext = { Bindings: AppEnv; Variables: { identity: Identity } }
 export interface AppOptions {
   /** Signing keys for Cloudflare Access tokens. Defaults to the team's public JWKS; tests inject their own. */
   accessKeys?: JWTVerifyGetKey;
-  /** How the Worker reaches the media host. Defaults to fetch; tests inject failures. */
+  /** How the Worker reaches the photo and video storage. Defaults to fetch; tests swap it. */
   mediaFetch?: Fetcher;
 }
 
@@ -43,7 +44,7 @@ export function createApp(options: AppOptions = {}) {
       return c.json({ error: err.message, issues: err.issues }, 400);
     }
     if (err instanceof HTTPException) {
-      // A 5xx we raised on purpose (e.g. the media host is down): log why, for Workers Logs.
+      // A 5xx we raised on purpose (e.g. storage is down): log why, for Workers Logs.
       if (err.status >= 500) console.error(err.message, err.cause ?? "");
       return c.json({ error: err.message }, err.status);
     }

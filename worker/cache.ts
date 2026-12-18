@@ -6,6 +6,7 @@
 // viral. Any write bumps the version, so visitors never see stale data.
 import type { Context } from "hono";
 import type { AppContext } from "./app";
+import { mediaConfig } from "./media/host";
 
 const BROWSER_MAX_AGE = 60; // seconds a visitor's browser may reuse a response
 const EDGE_MAX_AGE = 7 * 24 * 60 * 60; // old versions simply age out
@@ -35,8 +36,9 @@ export async function withPublicCache(
 
   const key = new URL(c.req.url);
   key.searchParams.set("v", `${RESPONSE_SHAPE}.${await dataVersion(c.env.DB)}`);
-  // Media URLs are built from MEDIA_ORIGIN, so a change there must not serve old ones.
-  key.searchParams.set("m", c.env.MEDIA_ORIGIN ?? "");
+  // Media URLs are built from MEDIA_BUCKET_URL, and only shown once uploads are set up, so a
+  // change to either must not serve old responses.
+  key.searchParams.set("m", mediaConfig(c.env)?.bucketUrl ?? "");
 
   const hit = await cache.match(key.toString());
   if (hit) return forBrowser(hit);
