@@ -17,13 +17,14 @@
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "cf-typegen": "wrangler types --strict-vars=false",
-    "media:key": "node scripts/media-key.ts",
-    "media:dev": "node media-host/dev/serve.ts",
+    "media:setup": "node scripts/media-setup.ts",
+    "media:dev": "node fake-s3/serve.ts",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
     "deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
+    "aws4fetch": "^1.0.20",
     "echarts": "^6.1.0",
     "hono": "^4.13.23",
     "jose": "^6.2.19",

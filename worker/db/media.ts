@@ -1,5 +1,5 @@
 // Queries for session photos and videos (the session_media table). Callers have already
-// checked permissions (routes/admin.ts). The files themselves are on the media host.
+// checked permissions (routes/admin.ts). The files themselves are in storage (media/host.ts).
 import { HTTPException } from "hono/http-exception";
 import { yearRange } from "../../shared/dates";
 import {
@@ -25,6 +25,8 @@ export interface MediaRow {
   taken_at: string | null;
   sort_order: number;
   status: "pending" | "ready";
+  /** The storage's multipart upload id, while the file is still uploading. */
+  upload_id: string | null;
   uploaded_by: string;
   created_at: string;
   ready_at: string | null;
@@ -32,8 +34,8 @@ export interface MediaRow {
 
 const MEDIA_SELECT = `
   SELECT m.id, m.session_id, s.persona_id, m.kind, m.ext, m.bytes, m.width, m.height,
-         m.duration_seconds, m.taken_at, m.sort_order, m.status, m.uploaded_by, m.created_at,
-         m.ready_at
+         m.duration_seconds, m.taken_at, m.sort_order, m.status, m.upload_id, m.uploaded_by,
+         m.created_at, m.ready_at
   FROM session_media m
   JOIN sessions s ON s.id = m.session_id`;
 
@@ -58,11 +60,11 @@ export function toAdminMedia(row: MediaRow, fileUrl: (name: string) => string): 
 }
 
 /**
- * Everything needed to put a row back exactly as it was. Saved next to the file when it is
- * moved to the media host's trash (see restoreMedia).
+ * Everything needed to put a row back exactly as it was. Saved with the file when it is
+ * moved to the trash (see the restore route).
  */
 export function trashMeta(row: MediaRow, deletedBy: string): Record<string, unknown> {
-  const { persona_id: _personaId, ...columns } = row;
+  const { persona_id: _personaId, upload_id: _uploadId, ...columns } = row;
   return { ...columns, deleted_by: deletedBy, deleted_at: new Date().toISOString() };
 }
 
@@ -135,9 +137,18 @@ export async function createMedia(
   }
 }
 
+export async function setUploadId(db: D1Database, id: string, uploadId: string) {
+  await db
+    .prepare("UPDATE session_media SET upload_id = ?1 WHERE id = ?2")
+    .bind(uploadId, id)
+    .run();
+}
+
 export async function markReady(db: D1Database, id: string) {
   await db
-    .prepare(`UPDATE session_media SET status = 'ready', ready_at = ${NOW} WHERE id = ?1`)
+    .prepare(
+      `UPDATE session_media SET status = 'ready', upload_id = NULL, ready_at = ${NOW} WHERE id = ?1`,
+    )
     .bind(id)
     .run();
 }

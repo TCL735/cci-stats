@@ -42,8 +42,9 @@ export async function startHarness(
     ACCESS_AUD: AUD,
     ADMIN_EMAILS: ADMIN,
     // Media uploads are off unless a test file turns them on (media-api.test.ts).
-    MEDIA_ORIGIN: "",
-    MEDIA_SIGNING_KEY: "",
+    MEDIA_BUCKET_URL: "",
+    MEDIA_S3_ACCESS_KEY_ID: "",
+    MEDIA_S3_SECRET_ACCESS_KEY: "",
     ...options.env,
   };
 

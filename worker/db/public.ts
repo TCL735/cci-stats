@@ -83,7 +83,7 @@ interface MediaRow {
 /**
  * A persona's visible sessions for one season, with their finished photos and videos, or
  * null if the persona/season isn't public. `fileUrl` turns a media file name into its URL on
- * the media host; without one (uploads not set up) sessions list no media.
+ * storage; without one (uploads not set up) sessions list no media.
  */
 export async function publicSeason(
   db: D1Database,

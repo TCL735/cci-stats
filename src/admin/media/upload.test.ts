@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminMedia, MediaUpload } from "../../../shared/schema";
 import { adminApi } from "../api";
 import type { PreparedFile } from "./prepare";
-import { sendChunk, uploadStatus } from "./transport";
+import { putPart } from "./transport";
 import { UploadError, uploadMedia, uploadTiming } from "./upload";
 
-vi.mock("./transport", () => ({ sendChunk: vi.fn(), uploadStatus: vi.fn() }));
+vi.mock("./transport", () => ({ putPart: vi.fn() }));
 
 const file: PreparedFile = {
   kind: "photo",
@@ -16,45 +16,49 @@ const file: PreparedFile = {
   durationSeconds: null,
   takenAt: "2026-12-08T23:41:05-08:00",
 };
-const ticket = (token = "t1"): MediaUpload => ({
-  url: "https://media.example/upload.php",
-  token,
+/** Links for the given parts of the 10-byte file, sent in 4-byte parts (4 + 4 + 2). */
+const ticket = (parts = [1, 2, 3], link = "a"): MediaUpload => ({
   bytes: 10,
-  chunkBytes: 4,
+  partBytes: 4,
+  parts: parts.map((number) => ({ number, url: `https://storage.example/${link}/${number}` })),
   expiresAt: "2026-12-09T00:00:00.000Z",
 });
 const media = { id: "m".repeat(22), status: "ready" } as AdminMedia;
 
-const send = vi.mocked(sendChunk);
-const status = vi.mocked(uploadStatus);
-/** The media host as the tests imagine it: it has `received` bytes so far. */
-let received = 0;
-const accept = async ({ offset, body }: { offset: number; body: Blob }) => {
-  if (offset !== received) return { status: 409, body: { received, complete: false } };
-  received += body.size;
-  return { status: 200, body: { received, complete: received === 10 } };
+const put = vi.mocked(putPart);
+/** Storage as the tests imagine it: the parts it has so far. */
+let stored: Set<number>;
+const accept = async ({ url }: { url: string }) => {
+  stored.add(Number(url.split("/").at(-1)));
+  return { status: 200, text: "" };
 };
+const sent = () =>
+  put.mock.calls.map(([c]) => [c.url.replace("https://storage.example/", ""), c.body.size]);
 
 beforeEach(() => {
-  received = 0;
+  stored = new Set();
   uploadTiming.retryDelaysMs = [0, 0, 0];
   vi.spyOn(adminApi, "createMedia").mockResolvedValue({ media, upload: ticket() });
-  vi.spyOn(adminApi, "renewUpload").mockResolvedValue(ticket("t2"));
+  vi.spyOn(adminApi, "renewUpload").mockImplementation(async () =>
+    ticket(
+      [1, 2, 3].filter((n) => !stored.has(n)),
+      "b",
+    ),
+  );
   vi.spyOn(adminApi, "completeMedia").mockResolvedValue(media);
-  send.mockImplementation(accept);
-  status.mockImplementation(async () => ({ status: 200, body: { received, complete: false } }));
+  put.mockImplementation(accept);
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe("uploadMedia", () => {
-  it("saves the item, sends the file in pieces, then completes it", async () => {
+  it("saves the item, sends the file in parts, then completes it", async () => {
     const progress: number[] = [];
     const created = vi.fn();
     const result = await uploadMedia({
       sessionId: 7,
       file,
       onCreated: created,
-      onProgress: (sent) => progress.push(sent),
+      onProgress: (n) => progress.push(n),
     });
     expect(result).toBe(media);
     expect(adminApi.createMedia).toHaveBeenCalledWith(7, {
@@ -66,59 +70,75 @@ describe("uploadMedia", () => {
       takenAt: "2026-12-08T23:41:05-08:00",
     });
     expect(created).toHaveBeenCalledWith(media.id);
-    expect(send.mock.calls.map(([c]) => [c.offset, c.body.size, c.token])).toEqual([
-      [0, 4, "t1"],
-      [4, 4, "t1"],
-      [8, 2, "t1"],
+    expect(sent()).toEqual([
+      ["a/1", 4],
+      ["a/2", 4],
+      ["a/3", 2],
     ]);
-    expect(progress.at(-1)).toBe(10);
+    expect(progress).toEqual([0, 4, 8, 10]);
     expect(adminApi.completeMedia).toHaveBeenCalledWith(media.id);
   });
 
-  it("carries on from where the media host says after a dropped connection", async () => {
-    send.mockImplementationOnce(accept).mockImplementationOnce(async ({ body }) => {
-      received += body.size; // the piece arrived, but the reply was lost
-      throw new TypeError("Network error");
+  it("sends a part again after a dropped connection", async () => {
+    put.mockImplementationOnce(accept).mockRejectedValueOnce(new TypeError("Network error"));
+    await uploadMedia({ sessionId: 7, file });
+    expect(sent().map(([url]) => url)).toEqual(["a/1", "a/2", "a/2", "a/3"]);
+  });
+
+  it("waits out a storage hiccup (5xx) the same way", async () => {
+    put.mockResolvedValueOnce({ status: 503, text: "<Error><Code>SlowDown</Code></Error>" });
+    await uploadMedia({ sessionId: 7, file });
+    expect(sent().map(([url]) => url)).toEqual(["a/1", "a/1", "a/2", "a/3"]);
+  });
+
+  it("gets fresh links for the missing parts when the old ones have expired", async () => {
+    put
+      .mockImplementationOnce(accept)
+      .mockResolvedValueOnce({ status: 403, text: "<Error><Code>AccessDenied</Code></Error>" });
+    await uploadMedia({ sessionId: 7, file });
+    expect(adminApi.renewUpload).toHaveBeenCalledWith(media.id);
+    expect(sent().map(([url]) => url)).toEqual(["a/1", "a/2", "b/2", "b/3"]);
+  });
+
+  it("resumes an item saved earlier, sending only the parts storage doesn't have", async () => {
+    stored = new Set([1, 2]);
+    const progress: number[] = [];
+    await uploadMedia({
+      sessionId: 7,
+      file,
+      mediaId: media.id,
+      onProgress: (n) => progress.push(n),
     });
-    await uploadMedia({ sessionId: 7, file });
-    expect(send.mock.calls.map(([c]) => c.offset)).toEqual([0, 4, 8]);
-    expect(status).toHaveBeenCalledTimes(1);
-  });
-
-  it("follows the media host when it reports a different offset", async () => {
-    received = 4; // say an earlier attempt got this far
-    await uploadMedia({ sessionId: 7, file });
-    expect(send.mock.calls.map(([c]) => c.offset)).toEqual([0, 4, 8]);
-  });
-
-  it("gets a fresh ticket when the old one has expired", async () => {
-    send.mockImplementationOnce(async () => ({ status: 401, body: { error: "Token expired" } }));
-    await uploadMedia({ sessionId: 7, file });
-    expect(adminApi.renewUpload).toHaveBeenCalledWith(media.id);
-    expect(send.mock.calls.map(([c]) => c.token)).toEqual(["t1", "t2", "t2", "t2"]);
-  });
-
-  it("resumes an item saved earlier, from what already arrived", async () => {
-    received = 8;
-    await uploadMedia({ sessionId: 7, file, mediaId: media.id });
     expect(adminApi.createMedia).not.toHaveBeenCalled();
-    expect(adminApi.renewUpload).toHaveBeenCalledWith(media.id);
-    expect(send.mock.calls.map(([c]) => c.offset)).toEqual([8]);
+    expect(sent()).toEqual([["b/3", 2]]);
+    expect(progress[0]).toBe(8);
+    expect(adminApi.completeMedia).toHaveBeenCalledWith(media.id);
+  });
+
+  it("just completes an item whose parts all arrived", async () => {
+    stored = new Set([1, 2, 3]);
+    await uploadMedia({ sessionId: 7, file, mediaId: media.id });
+    expect(put).not.toHaveBeenCalled();
+    expect(adminApi.completeMedia).toHaveBeenCalledWith(media.id);
   });
 
   it("gives up with a plain message when the connection keeps failing", async () => {
-    send.mockRejectedValue(new TypeError("Network error"));
+    put.mockRejectedValue(new TypeError("Network error"));
     await expect(uploadMedia({ sessionId: 7, file })).rejects.toThrow(
       new UploadError("Lost the connection while uploading. Try again when it's better."),
     );
-    expect(send).toHaveBeenCalledTimes(4); // the first try and three retries
+    expect(put).toHaveBeenCalledTimes(4); // the first try and three retries
     expect(adminApi.completeMedia).not.toHaveBeenCalled();
   });
 
-  it("explains a file the media host refused", async () => {
-    send.mockResolvedValue({ status: 415, body: { error: "Not a valid photo or video" } });
+  it("stops asking for fresh links when storage keeps refusing them", async () => {
+    put.mockResolvedValue({
+      status: 403,
+      text: "<Error><Code>SignatureDoesNotMatch</Code></Error>",
+    });
     await expect(uploadMedia({ sessionId: 7, file })).rejects.toThrow(
-      "The storage didn't accept this file as a photo or video.",
+      "The storage refused the upload (error 403, SignatureDoesNotMatch). Try again.",
     );
+    expect(adminApi.renewUpload).toHaveBeenCalledTimes(2);
   });
 });

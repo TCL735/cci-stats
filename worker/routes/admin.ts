@@ -62,7 +62,7 @@ async function requireMedia(c: Ctx) {
 }
 
 export function adminRoutes(options: AppOptions) {
-  /** The media host, or 503 while uploads aren't set up (README → Photos and videos). */
+  /** The photo and video storage, or 503 while uploads aren't set up (README → Photos and videos). */
   function requireMediaHost(c: Ctx): MediaHost {
     const host = mediaHost(c.env, options.mediaFetch);
     if (!host) {
@@ -183,13 +183,17 @@ export function adminRoutes(options: AppOptions) {
       .delete("/sessions/:id", async (c) => {
         const id = idParam(c);
         await requireSession(c, id);
-        // Its photos and videos go to the media host's trash first (kept 7 days), so the
-        // session's rows are never deleted while their files linger.
+        // Its photos and videos go to the trash first (kept 7 days), so the session's rows
+        // are never deleted while their files linger.
         const rows = await media.listMedia(c.env.DB, id);
         if (rows.length > 0) {
           const { email } = c.var.identity;
           await requireMediaHost(c).trash(
-            rows.map((row) => ({ name: media.fileName(row), meta: media.trashMeta(row, email) })),
+            rows.map((row) => ({
+              name: media.fileName(row),
+              meta: media.trashMeta(row, email),
+              uploadId: row.upload_id,
+            })),
           );
         }
         await media.deleteSessionAndMedia(c.env.DB, id);
@@ -197,9 +201,10 @@ export function adminRoutes(options: AppOptions) {
       })
 
       // ---------------------------------------------------------------- photos and videos
-      // Upload flow: POST /sessions/:id/media → a pending row plus a signed ticket; the
-      // browser sends the file straight to the media host in pieces (GET /media/:id/upload
-      // renews the ticket to resume later); POST /media/:id/complete → ready.
+      // Upload flow: POST /sessions/:id/media → a pending row, a multipart upload in storage,
+      // and a signed link for each part; the browser PUTs the parts straight to storage
+      // (GET /media/:id/upload gives fresh links for the parts still missing, to resume);
+      // POST /media/:id/complete puts the file together, checks it, and marks it ready.
       .get("/sessions/:id/media", async (c) => {
         const id = idParam(c);
         await requireSession(c, id);
@@ -217,7 +222,16 @@ export function adminRoutes(options: AppOptions) {
         await media.createMedia(c.env.DB, { id, sessionId, input, uploadedBy });
         const row = await media.getMedia(c.env.DB, id);
         if (!row) throw new Error("New media row not found");
-        const upload = await host.uploadTicket(media.fileName(row), row.bytes);
+        const name = media.fileName(row);
+        let uploadId: string;
+        try {
+          uploadId = await host.startUpload(name);
+        } catch (err) {
+          await media.deleteMedia(c.env.DB, [id]); // don't let it count toward the limit
+          throw err;
+        }
+        await media.setUploadId(c.env.DB, id, uploadId);
+        const upload = await host.uploadTicket(name, uploadId, row.bytes, { fresh: true });
         return c.json({ media: media.toAdminMedia(row, host.fileUrl), upload }, 201);
       })
       .put("/sessions/:id/media/order", async (c) => {
@@ -261,16 +275,23 @@ export function adminRoutes(options: AppOptions) {
         const row = await requireMedia(c);
         const host = requireMediaHost(c);
         if (row.status === "ready") throw new HTTPException(409, { message: "Already uploaded" });
-        return c.json(await host.uploadTicket(media.fileName(row), row.bytes));
+        return c.json(await host.uploadTicket(media.fileName(row), row.upload_id, row.bytes));
       })
       .post("/media/:mediaId/complete", async (c) => {
         const row = await requireMedia(c);
         const host = requireMediaHost(c);
         if (row.status === "pending") {
           const name = media.fileName(row);
-          const file = (await host.stat([name]))[name];
-          if (file?.bytes !== row.bytes) {
+          const result = await host.finishUpload(name, row.upload_id, row.bytes);
+          if (result === "incomplete") {
             throw new HTTPException(409, { message: "The upload isn't finished yet" });
+          }
+          if (result === "rejected") {
+            await host.discard(name, row.upload_id);
+            await media.deleteMedia(c.env.DB, [row.id]);
+            throw new HTTPException(415, {
+              message: "The storage didn't accept this file as a photo or video.",
+            });
           }
           await media.markReady(c.env.DB, row.id);
         }
@@ -281,7 +302,7 @@ export function adminRoutes(options: AppOptions) {
         const row = await requireMedia(c);
         const host = requireMediaHost(c);
         const meta = media.trashMeta(row, c.var.identity.email);
-        await host.trash([{ name: media.fileName(row), meta }]);
+        await host.trash([{ name: media.fileName(row), meta, uploadId: row.upload_id }]);
         await media.deleteMedia(c.env.DB, [row.id]);
         return c.body(null, 204);
       })

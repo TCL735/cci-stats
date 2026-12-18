@@ -1,49 +1,53 @@
 // Photos and videos, end to end: the admin API against a real local D1 database and the
-// Node stand-in media host (media-host/dev/receiver.ts), with the file bytes sent the way the
-// portal will send them: straight to the media host, using the ticket the API hands out.
+// stand-in for S3-style storage (fake-s3/), with the file bytes sent the way the portal
+// sends them: straight to storage, one part per signed link the API hands out.
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
-import type { Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createReceiver } from "../../media-host/dev/receiver.ts";
-import { generateMediaKey } from "../../scripts/media-key.ts";
-import { MAX_MEDIA_PER_SESSION, MAX_VIDEO_BYTES, MEDIA_CHUNK_BYTES } from "../../shared/schema";
+import { createFakeS3, type FakeS3 } from "../../fake-s3/fake-s3.ts";
+import { MAX_MEDIA_PER_SESSION, MAX_VIDEO_BYTES, MEDIA_PART_BYTES } from "../../shared/schema";
 import { cleanUpMedia } from "../media/cleanup";
+import { mediaConfig } from "../media/host";
+import { s3Client } from "../media/s3";
 import { ADMIN, type Harness, startHarness } from "./harness";
 
 const MANAGER = "manager@example.com";
 const STRANGER = "someone@example.com";
+const BUCKET_URL = "http://storage.test/cci-media";
+const KEY = { accessKeyId: "test-key", secretAccessKey: "test-secret" };
 
 let h: Harness;
-let receiver: Server;
+let fake: FakeS3;
 let dir: string;
-let origin: string;
-/** Set to simulate the media host being unreachable. */
-let mediaHostDown = false;
+/** Set to simulate storage being unreachable. */
+let storageDown = false;
 
 beforeAll(async () => {
-  const { privateKey, publicKey } = generateMediaKey();
   dir = mkdtempSync(join(tmpdir(), "cci-media-api-"));
-  receiver = createReceiver({ publicKey, dir, allowedOrigins: [] });
-  await new Promise<void>((resolve) => receiver.listen(0, "127.0.0.1", resolve));
-  origin = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`;
+  fake = createFakeS3({ dir, bucket: "cci-media", ...KEY });
   h = await startHarness({
-    env: { MEDIA_ORIGIN: origin, MEDIA_SIGNING_KEY: privateKey },
+    env: {
+      MEDIA_BUCKET_URL: BUCKET_URL,
+      MEDIA_S3_ACCESS_KEY_ID: KEY.accessKeyId,
+      MEDIA_S3_SECRET_ACCESS_KEY: KEY.secretAccessKey,
+    },
     app: {
-      mediaFetch: (input, init) =>
-        mediaHostDown ? Promise.reject(new TypeError("fetch failed")) : fetch(input, init),
+      mediaFetch: (request) =>
+        storageDown ? Promise.reject(new TypeError("fetch failed")) : fake.fetch(request),
     },
   });
 }, 60_000);
 
 afterAll(async () => {
   await h?.stop();
-  receiver?.close();
   rmSync(dir, { recursive: true, force: true });
 });
+
+/** A request from outside, e.g. a browser: a part upload or a visitor loading a file. */
+const visit = (url: string, init?: RequestInit) => fake.fetch(new Request(url, init));
+const OFF = { MEDIA_BUCKET_URL: "" };
 
 const jpeg = (size: number) => {
   const data = new Uint8Array(randomBytes(size));
@@ -83,20 +87,21 @@ function startUpload(sessionId: number, body: Record<string, unknown>, as = MANA
   return h.call(`/api/admin/sessions/${sessionId}/media`, { method: "POST", as, body });
 }
 
-/** Sends the bytes the way the portal will: in pieces, straight to the media host. */
-async function sendFile(
-  upload: { url: string; token: string; chunkBytes: number },
-  data: Uint8Array,
-) {
-  let offset = 0;
-  while (offset < data.length) {
-    const response = await fetch(`${upload.url}?offset=${offset}`, {
-      method: "POST",
-      headers: { "x-cci-token": upload.token, "content-type": "application/octet-stream" },
-      body: data.subarray(offset, offset + upload.chunkBytes),
+interface Upload {
+  partBytes: number;
+  parts: { number: number; url: string }[];
+}
+
+/** Sends the bytes the way the portal does: each listed part PUT to its signed link. */
+async function sendFile(upload: Upload, data: Uint8Array, only?: number[]) {
+  for (const part of upload.parts) {
+    if (only && !only.includes(part.number)) continue;
+    const start = (part.number - 1) * upload.partBytes;
+    const response = await visit(part.url, {
+      method: "PUT",
+      body: data.slice(start, start + upload.partBytes),
     });
     expect(response.status).toBe(200);
-    offset = ((await response.json()) as { received: number }).received;
   }
 }
 
@@ -118,8 +123,29 @@ const fileName = (media: { url: string }) => media.url.slice(media.url.lastIndex
 describe("uploading", () => {
   it("tells the portal whether uploads are set up", async () => {
     expect((await h.call("/api/admin/me", { as: MANAGER })).json.mediaUploads).toBe(true);
-    const off = await h.call("/api/admin/me", { as: MANAGER, envOverrides: { MEDIA_ORIGIN: "" } });
+    const off = await h.call("/api/admin/me", { as: MANAGER, envOverrides: OFF });
     expect(off.json.mediaUploads).toBe(false);
+    const noKey = await h.call("/api/admin/me", {
+      as: MANAGER,
+      envOverrides: { MEDIA_S3_SECRET_ACCESS_KEY: "" },
+    });
+    expect(noKey.json.mediaUploads).toBe(false);
+    // Local dev gives the stand-in's key in the URL instead (see mediaConfig).
+    const inUrl = await h.call("/api/admin/me", {
+      as: MANAGER,
+      envOverrides: {
+        MEDIA_BUCKET_URL: "http://test-key:test-secret@storage.test/cci-media",
+        MEDIA_S3_ACCESS_KEY_ID: "",
+        MEDIA_S3_SECRET_ACCESS_KEY: "",
+      },
+    });
+    expect(inUrl.json.mediaUploads).toBe(true);
+    expect(mediaConfig({ MEDIA_BUCKET_URL: "http://a:b%2Fc@storage.test/cci-media/" })).toEqual({
+      bucketUrl: "http://storage.test/cci-media",
+      region: "us-east-1",
+      accessKeyId: "a",
+      secretAccessKey: "b/c",
+    });
   });
 
   it("answers 503 until uploads are set up", async () => {
@@ -128,18 +154,18 @@ describe("uploading", () => {
       method: "POST",
       as: MANAGER,
       body: { contentType: "image/jpeg", bytes: 100 },
-      envOverrides: { MEDIA_ORIGIN: "" },
+      envOverrides: OFF,
     });
     expect(response.status).toBe(503);
     expect(response.json.error).toBe("Photo and video uploads aren't set up yet");
   });
 
-  it("hands out a ticket, takes the file in pieces on the media host, then marks it ready", async () => {
+  it("starts an upload in storage, takes the file in parts, then marks it ready", async () => {
     const { sessionId } = await newSession();
     const before = await h.db
       .prepare("SELECT version FROM data_version")
       .first<{ version: number }>();
-    const size = MEDIA_CHUNK_BYTES + 1000; // two pieces
+    const size = MEDIA_PART_BYTES + 1000; // two parts
     const started = await startUpload(sessionId, {
       contentType: "image/jpeg",
       bytes: size,
@@ -160,14 +186,16 @@ describe("uploading", () => {
       uploadedBy: MANAGER,
     });
     expect(media.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
-    expect(media.url).toBe(`${origin}/files/${media.id}.jpg`);
-    expect(upload).toMatchObject({
-      url: `${origin}/upload.php`,
-      bytes: size,
-      chunkBytes: MEDIA_CHUNK_BYTES,
-    });
+    expect(media.url).toBe(`${BUCKET_URL}/files/${media.id}.jpg`);
+    expect(upload).toMatchObject({ bytes: size, partBytes: MEDIA_PART_BYTES });
+    expect(upload.parts.map((p: { number: number }) => p.number)).toEqual([1, 2]);
+    expect(upload.parts[0].url).toMatch(
+      new RegExp(`^${BUCKET_URL}/files/${media.id}\\.jpg\\?partNumber=1&uploadId=`),
+    );
 
     // Not done until the whole file is there.
+    const data = jpeg(size);
+    await sendFile(upload, data, [1]);
     const early = await h.call(`/api/admin/media/${media.id}/complete`, {
       method: "POST",
       as: MANAGER,
@@ -175,11 +203,11 @@ describe("uploading", () => {
     expect(early.status).toBe(409);
     expect(early.json.error).toBe("The upload isn't finished yet");
 
-    // A fresh ticket for the same file, as the portal asks for when resuming later.
+    // Fresh links for what's still missing, as the portal asks for when resuming later.
     const renewed = await h.call(`/api/admin/media/${media.id}/upload`, { as: MANAGER });
-    expect(renewed.json).toMatchObject({ url: upload.url, bytes: size });
+    expect(renewed.json).toMatchObject({ bytes: size, partBytes: MEDIA_PART_BYTES });
+    expect(renewed.json.parts.map((p: { number: number }) => p.number)).toEqual([2]);
 
-    const data = jpeg(size);
     await sendFile(renewed.json, data);
     const done = await h.call(`/api/admin/media/${media.id}/complete`, {
       method: "POST",
@@ -187,8 +215,16 @@ describe("uploading", () => {
     });
     expect(done.status).toBe(200);
     expect(done.json.status).toBe("ready");
-    const served = await fetch(media.url);
+    // Anyone can load the finished file, with no key, and keep it cached.
+    const served = await visit(media.url);
+    expect(served.headers.get("content-type")).toBe("image/jpeg");
+    expect(served.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(data);
+    const row = await h.db
+      .prepare("SELECT upload_id FROM session_media WHERE id = ?1")
+      .bind(media.id)
+      .first<{ upload_id: string | null }>();
+    expect(row?.upload_id).toBeNull();
 
     const list = await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER });
     expect(list.json).toEqual([done.json]);
@@ -198,6 +234,34 @@ describe("uploading", () => {
       .prepare("SELECT version FROM data_version")
       .first<{ version: number }>();
     expect(after?.version).toBeGreaterThan(before?.version ?? 0); // public cache invalidated
+  });
+
+  it("only lets a signed link upload the part it was made for", async () => {
+    const { sessionId } = await newSession();
+    const started = await startUpload(sessionId, { contentType: "image/jpeg", bytes: 2000 });
+    const link = new URL(started.json.upload.parts[0].url);
+    link.searchParams.set("partNumber", "2");
+    expect((await visit(link.toString(), { method: "PUT", body: jpeg(10) })).status).toBe(403);
+    const other = started.json.upload.parts[0].url.replace(started.json.media.id, "x".repeat(22));
+    expect((await visit(other, { method: "PUT", body: jpeg(10) })).status).toBe(403);
+    // Nor can anyone read an unfinished file, or list the bucket.
+    expect((await visit(`${BUCKET_URL}/?list-type=2`)).status).toBe(403);
+  });
+
+  it("refuses a file that isn't really a photo or video, and forgets it", async () => {
+    const { sessionId } = await newSession();
+    const started = await startUpload(sessionId, { contentType: "image/jpeg", bytes: 2000 });
+    await sendFile(started.json.upload, new Uint8Array(randomBytes(2000)).fill(0, 0, 3));
+    const done = await h.call(`/api/admin/media/${started.json.media.id}/complete`, {
+      method: "POST",
+      as: MANAGER,
+    });
+    expect(done.status).toBe(415);
+    expect(done.json.error).toBe("The storage didn't accept this file as a photo or video.");
+    expect((await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER })).json).toEqual(
+      [],
+    );
+    expect(fake.has(`files/${fileName(started.json.media)}`)).toBe(false);
   });
 
   it("takes MP4 and QuickTime videos, but no other kinds of file", async () => {
@@ -291,7 +355,8 @@ describe("deleting", () => {
     expect((await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER })).json).toEqual(
       [],
     );
-    expect((await fetch(photo.url)).status).toBe(404);
+    expect((await visit(photo.url)).status).toBe(403); // gone (S3 says 403 to strangers)
+    expect(fake.has(`trash/${fileName(photo)}`)).toBe(true);
 
     const trash = await h.call("/api/admin/media/trash", { as: ADMIN });
     const item = trash.json.find((t: { name: string }) => t.name === fileName(photo));
@@ -307,18 +372,17 @@ describe("deleting", () => {
     expect(
       (await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER })).json,
     ).toHaveLength(1);
-    expect(new Uint8Array(await (await fetch(photo.url)).arrayBuffer())).toEqual(photo.data);
+    expect(new Uint8Array(await (await visit(photo.url)).arrayBuffer())).toEqual(photo.data);
+    expect(fake.has(`trash/${fileName(photo)}`)).toBe(false);
   });
 
   it("trashes a session's media before deleting the session", async () => {
     const { sessionId } = await newSession();
     const photo = await readyPhoto(sessionId);
+    const uploadsBefore = fake.uploadCount();
     const pending = await startUpload(sessionId, { contentType: "image/jpeg", bytes: 5000 });
-    await fetch(`${pending.json.upload.url}?offset=0`, {
-      method: "POST",
-      headers: { "x-cci-token": pending.json.upload.token },
-      body: jpeg(5000).subarray(0, 1000),
-    });
+    await sendFile(pending.json.upload, jpeg(5000)); // all there, but never completed
+    expect(fake.uploadCount()).toBe(uploadsBefore + 1);
 
     const deleted = await h.call(`/api/admin/sessions/${sessionId}`, {
       method: "DELETE",
@@ -333,7 +397,7 @@ describe("deleting", () => {
     expect(rows?.n).toBe(0);
     const trash = await h.call("/api/admin/media/trash", { as: ADMIN });
     expect(trash.json.map((t: { name: string }) => t.name)).toContain(fileName(photo));
-    expect(existsSync(join(dir, "partial", `${fileName(pending.json.media)}.part`))).toBe(false);
+    expect(fake.uploadCount()).toBe(uploadsBefore); // the unfinished upload was cancelled
 
     // Its session is gone, so the photo can't come back on its own.
     const restore = await h.call("/api/admin/media/restore", {
@@ -347,7 +411,7 @@ describe("deleting", () => {
   it("keeps the session when its media can't be trashed", async () => {
     const { sessionId } = await newSession();
     await readyPhoto(sessionId);
-    mediaHostDown = true;
+    storageDown = true;
     try {
       const deleted = await h.call(`/api/admin/sessions/${sessionId}`, {
         method: "DELETE",
@@ -356,7 +420,7 @@ describe("deleting", () => {
       expect(deleted.status).toBe(502);
       expect(deleted.json.error).toBe("Couldn't reach the photo and video storage. Try again.");
     } finally {
-      mediaHostDown = false;
+      storageDown = false;
     }
     expect((await h.call(`/api/admin/sessions/${sessionId}`, { as: MANAGER })).status).toBe(200);
     expect(
@@ -369,7 +433,7 @@ describe("deleting", () => {
     const deleted = await h.call(`/api/admin/sessions/${sessionId}`, {
       method: "DELETE",
       as: MANAGER,
-      envOverrides: { MEDIA_ORIGIN: "" },
+      envOverrides: OFF,
     });
     expect(deleted.status).toBe(204);
   });
@@ -416,11 +480,23 @@ describe("daily cleanup", () => {
     const fresh = await startUpload(sessionId, { contentType: "image/jpeg", bytes: 5000 });
     const old = await readyPhoto(sessionId);
     await h.call(`/api/admin/media/${old.id}`, { method: "DELETE", as: MANAGER });
-    const eightDaysAgo = new Date(Date.now() - 8 * 24 * 3600 * 1000);
-    utimesSync(join(dir, "trash", fileName(old)), eightDaysAgo, eightDaysAgo);
+    fake.ageObject(`trash/${fileName(old)}`, 8 * 24 * 3600);
+    // An upload storage still has but the database never heard of (say the Worker failed
+    // between starting it and saving its id).
+    const s3 = s3Client({ bucketUrl: BUCKET_URL, region: "us-east-1", ...KEY }, fake.fetch);
+    await s3.createMultipartUpload("files/orphan.jpg", {
+      contentType: "image/jpeg",
+      publicRead: true,
+    });
+    fake.ageUploads(2 * 24 * 3600, "files/orphan.jpg");
 
-    const summary = await cleanUpMedia(h.env);
-    expect(summary).toMatchObject({ abandonedUploads: 1 });
+    const summary = await cleanUpMedia(h.env, fake.fetch);
+    expect(summary).toMatchObject({ abandonedUploads: 1, trashPurged: 1, partialsPurged: 1 });
+    expect(fake.has(`trash/${fileName(old)}`)).toBe(false);
+    const left = (await s3.listMultipartUploads()).map((u) => u.key);
+    expect(left).toContain(`files/${fileName(fresh.json.media)}`);
+    expect(left).not.toContain(`files/${fileName(abandoned.json.media)}`);
+    expect(left).not.toContain("files/orphan.jpg");
     const ids = (await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER })).json.map(
       (m: { id: string }) => m.id,
     );
@@ -430,6 +506,6 @@ describe("daily cleanup", () => {
   });
 
   it("does nothing while uploads aren't set up", async () => {
-    expect(await cleanUpMedia({ ...h.env, MEDIA_ORIGIN: "" })).toEqual({ skipped: true });
+    expect(await cleanUpMedia({ ...h.env, ...OFF })).toEqual({ skipped: true });
   });
 });
