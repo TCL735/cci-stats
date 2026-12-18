@@ -73,6 +73,11 @@ export function AdminLayout() {
           <NavLink to="/admin/venues" className={tab}>
             Locations
           </NavLink>
+          {me.isAdmin && (
+            <NavLink to="/admin/home-page" className={tab}>
+              Home page
+            </NavLink>
+          )}
         </nav>
         <p className="text-xs">
           Signed in as <span className="text-white">{me.email}</span>

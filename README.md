@@ -90,6 +90,7 @@ deploying.
 - **persona_managers**: which emails may manage a persona. A person can manage their own
   persona, or one person can manage several alter egos. Admins (`ADMIN_EMAILS`) manage everything.
 - **venues**: casinos and their rewards programs.
+- **site_text**: text admins edit in the portal; for now the home page's introduction.
 - **sessions**: one sitting: date, venue, game, buy-in, color-up and optional details (feature
   bet, hours, crew, dealer and floor grades, bonus, notes). Win/loss is always computed as
   color-up minus buy-in. A **trip** is all of a persona's sessions on one date.
@@ -119,6 +120,7 @@ are listed, and never who uploaded them.
 Public (cached at the edge; any change to the data refreshes the cache immediately):
 
 ```
+GET /api/home                             the home page: its introduction and public personas
 GET /api/personas                         public personas with per-season totals
 GET /api/personas/:slug                   one persona
 GET /api/personas/:slug/seasons/:year     a season's sessions, each with its photos and videos
@@ -138,6 +140,7 @@ POST   /api/admin/personas/:id/sessions/import { "sessions": [...] } up to 500, 
                                                add "replaceYear": 2025 to swap out that season
 GET    /api/admin/sessions/:id                 PATCH, DELETE (its photos and videos go to the trash)
 GET    /api/admin/venues                       POST, PATCH /:id (admin)
+GET    /api/admin/home-text                    the home page's introduction; PUT { "intro" } (admin)
 
 GET    /api/admin/sessions/:id/media           a session's photos and videos
 POST   /api/admin/sessions/:id/media           { "contentType", "bytes", ... } → pending item + part upload links
@@ -185,6 +188,10 @@ cloudflared access curl https://cci.vegas/api/admin/me
   cells copied from a sheet. Every row is checked and previewed first; rows already saved are
   skipped, or a whole season can be replaced at once. A downloadable template shows the columns.
 - **Locations**: casinos and rewards programs. Admins can fix a name for every session at once.
+- **Home page** (admins): the text under the home page's heading. Made for editing on a phone:
+  a big box that grows with the text (up to 2,000 characters), a live preview in the site's
+  capitals, and a Save bar pinned to the bottom of the screen, above the keyboard. A blank line
+  starts a new paragraph. It asks before leaving with unsaved changes.
 
 **Who can sign in.** Cloudflare Access lets in the emails on its policy (one-time code by email;
 no passwords). The Worker then decides what each person may do: emails in the `ADMIN_EMAILS`

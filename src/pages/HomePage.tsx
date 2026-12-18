@@ -1,25 +1,22 @@
 import { Link, type LoaderFunctionArgs, useLoaderData } from "react-router";
 import type { PersonaSummary } from "../../shared/schema";
+import { HomeIntro } from "../components/HomeIntro";
 import { Money } from "../components/Money";
 import { api } from "../lib/api";
 
 export function homeLoader({ request }: LoaderFunctionArgs) {
-  return api.personas(request.signal);
+  return api.home(request.signal);
 }
 
 export function HomePage() {
-  const personas = useLoaderData<typeof homeLoader>();
+  const { intro, personas } = useLoaderData<typeof homeLoader>();
 
   return (
     <>
       <title>CCI.Vegas · Color Comin' In</title>
       <section className="mb-8">
         <h1 className="text-3xl font-extrabold text-gold">Color Comin' In</h1>
-        <p className="mt-2 max-w-2xl">
-          Follow all of my bankrolls, up and (hopefully) not down. This is the honest record of a
-          disciplined, strategic Vegas player and the part most betting posers, gambling gurus, and
-          Vegas content creators leave out. Don’t let the casinos make you cry.
-        </p>
+        <HomeIntro text={intro} />
       </section>
 
       {personas.length === 0 ? (
