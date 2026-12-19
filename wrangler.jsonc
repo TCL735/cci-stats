@@ -45,7 +45,7 @@
     // (e.g. https://s3.us-east-005.dream.io/<bucket>; README → Photos and videos). Empty, or
     // no storage key (secrets below), means uploads aren't set up yet: the media API answers
     // 503. Local dev: .dev.vars points this at `npm run media:dev`.
-    "MEDIA_BUCKET_URL": "",
+    "MEDIA_BUCKET_URL": "https://s3.us-east-005.dream.io/cci-vegas-media",
     // The storage's signing region. DreamObjects accepts the S3 default.
     "MEDIA_S3_REGION": "us-east-1"
   },

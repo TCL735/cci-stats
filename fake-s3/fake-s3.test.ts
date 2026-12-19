@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { s3Client } from "../worker/media/s3.ts";
+import { publicReadPolicy, s3Client } from "../worker/media/s3.ts";
 import { createFakeS3 } from "./fake-s3.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "cci-fake-s3-"));
@@ -15,11 +15,12 @@ const fake = createFakeS3({
   ...KEY,
   allowedOrigins: ["https://cci.vegas"],
   minPartBytes: 10,
+  policy: publicReadPolicy("b", "files/"),
 });
 const bucketUrl = "http://storage.test/b";
 const s3 = s3Client({ bucketUrl, region: "us-east-1", ...KEY }, fake.fetch);
 const visit = (url: string, init?: RequestInit) => fake.fetch(new Request(url, init));
-const jpeg = { contentType: "image/jpeg", publicRead: true };
+const jpeg = { contentType: "image/jpeg" };
 
 describe("the S3 stand-in", () => {
   it("refuses requests signed with the wrong key", async () => {
@@ -100,13 +101,31 @@ describe("the S3 stand-in", () => {
     expect(
       await s3.copyObject("files/b.jpg", "trash/b.jpg", {
         contentType: "image/jpeg",
-        publicRead: false,
         meta: { note: "x" },
       }),
     ).toBe(true);
     expect((await visit(`${bucketUrl}/trash/b.jpg`)).status).toBe(403);
     expect((await s3.headObject("trash/b.jpg"))?.meta).toEqual({ note: "x" });
     expect(await s3.copyObject("files/nope.jpg", "trash/nope.jpg", jpeg)).toBe(false);
+  });
+
+  it("lets anyone read only what the bucket policy makes public", async () => {
+    expect((await visit(`${bucketUrl}/files/b.jpg`)).status).toBe(200);
+    expect((await visit(`${bucketUrl}/files/missing.jpg`)).status).toBe(403);
+    const signed = await s3.presign("PUT", "other/x.jpg", {}, 60);
+    expect((await visit(signed, { method: "PUT", body: "x" })).status).toBe(200);
+    expect((await visit(`${bucketUrl}/other/x.jpg`)).status).toBe(403);
+  });
+
+  it("refuses canned ACLs other than private, as DreamObjects does", async () => {
+    const signed = await s3.presign("PUT", "files/acl.jpg", {}, 60);
+    const refused = await visit(signed, {
+      method: "PUT",
+      headers: { "x-amz-acl": "public-read" },
+      body: "x",
+    });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toContain("Unsupported value for canned acl 'public-read'");
   });
 
   it("answers browsers' CORS checks for allowed origins only", async () => {

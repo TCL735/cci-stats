@@ -214,8 +214,8 @@ Proof for a session: a photo of the rack, a short video of the color-up. Up to 1
 photos and videos mixed. Photos are shrunk in the browser to about 1 MB; videos can be up to
 250 MB (about a minute of 4K). Before upload, the portal removes the location (GPS) the phone
 stored in the file and keeps the time it was taken. The portal shows the upload screens only
-once uploads are set up (`MEDIA_BUCKET_URL` and the storage key). _Status: everything is
-built; uploads go live once the bucket is set up (below)._
+once uploads are set up (`MEDIA_BUCKET_URL` and the storage key). The bucket is
+`cci-vegas-media` on DreamObjects (`https://s3.us-east-005.dream.io/cci-vegas-media`).
 
 **On the public site,** a season's sessions table gets a **Proof** column ("1 photo and 1
 video") whenever a session has any. It opens them full screen, one at a time, with when each
@@ -238,7 +238,9 @@ was taken; Escape, the Close button or a tap outside closes it
 on the site owner's DreamHost account (a separate service from their web hosting, whose terms
 don't allow serving files to a site hosted elsewhere). Visitors load files straight from the
 bucket; their bytes never pass through Cloudflare. The bucket holds `files/<name>` (readable by
-anyone; the names are 22 random characters) and `trash/<name>` (private).
+anyone, by the bucket's policy; the names are 22 random characters) and `trash/<name>`
+(private). DreamObjects refuses per-file public-read ACLs, so the policy is the only thing that
+makes files public.
 
 **How an upload works** (`worker/media/host.ts`, S3 calls in `worker/media/s3.ts`).
 
@@ -280,8 +282,8 @@ Within 7 days. There's no button yet; call the API as an admin (see [API](#api) 
 2. **Bucket and key:** in your own terminal, run
    `npm run media:setup -- --bucket-url <endpoint>/<bucket name> --put` and type in the key
    when asked (the secret part is hidden). It creates the bucket, lets the admin portal upload
-   from `https://cci.vegas`, checks a real upload, public read and the private trash end to end,
-   and stores the key as the Worker's secrets.
+   from `https://cci.vegas`, makes `files/` public with a bucket policy, checks a real upload,
+   public read and the private trash end to end, and stores the key as the Worker's secrets.
 3. **Turn it on:** set `MEDIA_BUCKET_URL` in `wrangler.jsonc` to the bucket URL, allow its
    host in the content security policy (`img-src`, `media-src`, `connect-src` in
    `public/_headers`), and merge. Until then the media API answers 503 and the cron job does

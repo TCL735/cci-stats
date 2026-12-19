@@ -10,7 +10,7 @@ import { createFakeS3, type FakeS3 } from "../../fake-s3/fake-s3.ts";
 import { MAX_MEDIA_PER_SESSION, MAX_VIDEO_BYTES, MEDIA_PART_BYTES } from "../../shared/schema";
 import { cleanUpMedia } from "../media/cleanup";
 import { mediaConfig } from "../media/host";
-import { s3Client } from "../media/s3";
+import { publicReadPolicy, s3Client } from "../media/s3";
 import { ADMIN, type Harness, startHarness } from "./harness";
 
 const MANAGER = "manager@example.com";
@@ -26,7 +26,12 @@ let storageDown = false;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "cci-media-api-"));
-  fake = createFakeS3({ dir, bucket: "cci-media", ...KEY });
+  fake = createFakeS3({
+    dir,
+    bucket: "cci-media",
+    ...KEY,
+    policy: publicReadPolicy("cci-media", "files/"),
+  });
   h = await startHarness({
     env: {
       MEDIA_BUCKET_URL: BUCKET_URL,
@@ -484,10 +489,7 @@ describe("daily cleanup", () => {
     // An upload storage still has but the database never heard of (say the Worker failed
     // between starting it and saving its id).
     const s3 = s3Client({ bucketUrl: BUCKET_URL, region: "us-east-1", ...KEY }, fake.fetch);
-    await s3.createMultipartUpload("files/orphan.jpg", {
-      contentType: "image/jpeg",
-      publicRead: true,
-    });
+    await s3.createMultipartUpload("files/orphan.jpg", { contentType: "image/jpeg" });
     fake.ageUploads(2 * 24 * 3600, "files/orphan.jpg");
 
     const summary = await cleanUpMedia(h.env, fake.fetch);

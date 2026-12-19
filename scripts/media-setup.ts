@@ -1,7 +1,8 @@
 // `npm run media:setup -- --bucket-url <url> [--put]`: sets up the bucket that holds session
 // photos and videos (README → Photos and videos), with the storage key typed in when asked:
 //   1. creates the bucket (fine if you already own it);
-//   2. lets the site's admin portal upload to it from the browser (CORS);
+//   2. lets the site's admin portal upload to it from the browser (CORS), and makes the
+//      finished files (files/*) readable by anyone with a bucket policy; nothing else is;
 //   3. checks the whole upload flow for real: a multipart upload through a signed link, sent
 //      the way a browser sends it, put together, readable by anyone, then moved to the
 //      private trash and deleted;
@@ -19,7 +20,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { AwsClient } from "aws4fetch";
-import { s3Client } from "../worker/media/s3.ts";
+import { publicReadPolicy, s3Client } from "../worker/media/s3.ts";
 
 const { values } = parseArgs({
   options: {
@@ -123,6 +124,26 @@ async function main() {
   }
   step(`browsers on ${origins.join(", ")} may upload`);
 
+  // Finished files are public through the bucket's policy: DreamObjects refuses per-file
+  // public-read ACLs. Everything outside files/ (the trash) stays private.
+  const bucketName = decodeURIComponent(
+    new URL(bucketUrl as string).pathname.split("/").filter(Boolean).pop() ?? "",
+  );
+  const policySet = await aws.fetch(`${bucketUrl}/?policy`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: publicReadPolicy(bucketName, "files/"),
+  });
+  if (!policySet.ok) {
+    throw new Error(
+      `Couldn't make finished files public (bucket policy): ${policySet.status} ${(await policySet.text()).slice(0, 300)}`,
+    );
+  }
+  const listing = await fetch(`${bucketUrl}/?list-type=2`);
+  await listing.body?.cancel();
+  if (listing.ok) throw new Error("Anyone can list the bucket's files; it should be private");
+  step("finished files (files/) are public; the list of files and everything else is private");
+
   // 3. The upload flow, for real.
   const name = `setup-check-${randomBytes(6).toString("hex")}.jpg`;
   const key = `files/${name}`;
@@ -131,7 +152,6 @@ async function main() {
   const uploadId = await s3.createMultipartUpload(key, {
     contentType: "image/jpeg",
     cacheControl: "public, max-age=31536000, immutable",
-    publicRead: true,
   });
   try {
     const link = await s3.presign("PUT", key, { partNumber: "1", uploadId }, 600);
@@ -169,7 +189,7 @@ async function main() {
     }
     step(`anyone can load it (${s3.objectUrl(key)})`);
 
-    await s3.copyObject(key, `trash/${name}`, { contentType: "image/jpeg", publicRead: false });
+    await s3.copyObject(key, `trash/${name}`, { contentType: "image/jpeg" });
     await s3.deleteObject(key);
     const hidden = await fetch(s3.objectUrl(`trash/${name}`));
     await hidden.body?.cancel();

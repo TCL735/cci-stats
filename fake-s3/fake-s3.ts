@@ -6,6 +6,8 @@
 //   - multipart uploads (start, upload part, list parts, complete, abort, list uploads), with
 //     S3's 5 MiB minimum for every part but the last;
 //   - put, copy (with new metadata), head, get (with ranges), delete and list objects;
+//   - who may read without the key comes only from the bucket policy (PUT ?policy), and
+//     canned ACLs other than private are refused, as DreamObjects does;
 //   - CORS for browsers, from the allowed origins (PUT ?cors replaces them).
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -33,13 +35,21 @@ export interface FakeS3Options {
   allowedOrigins?: string[];
   /** S3 refuses smaller parts, except the last. */
   minPartBytes?: number;
+  /** The bucket policy to start with (JSON), e.g. publicReadPolicy from worker/media/s3.ts. */
+  policy?: string;
 }
 
 interface StoredHeaders {
   contentType: string;
   cacheControl?: string;
-  publicRead: boolean;
   meta: Record<string, string>;
+}
+
+interface PolicyStatement {
+  Effect?: string;
+  Principal?: unknown;
+  Action?: string | string[];
+  Resource?: string | string[];
 }
 
 interface ObjectRecord extends StoredHeaders {
@@ -52,6 +62,35 @@ export function createFakeS3(options: FakeS3Options) {
   const region = options.region ?? "us-east-1";
   const minPartBytes = options.minPartBytes ?? MIN_PART_BYTES;
   let allowedOrigins = options.allowedOrigins ?? [];
+  let policy: { Statement?: PolicyStatement[] } | null = options.policy
+    ? JSON.parse(options.policy)
+    : null;
+
+  /** Whether the bucket policy lets anyone read this object. */
+  function publicReadable(key: string): boolean {
+    const arn = `arn:aws:s3:::${options.bucket}/${key}`;
+    const list = <T>(v: T | T[] | undefined): T[] =>
+      v === undefined ? [] : Array.isArray(v) ? v : [v];
+    return (policy?.Statement ?? []).some((statement) => {
+      const principal = statement.Principal;
+      const anyone =
+        principal === "*" ||
+        (typeof principal === "object" &&
+          principal !== null &&
+          list((principal as { AWS?: string | string[] }).AWS).includes("*"));
+      const actions = list(statement.Action);
+      return (
+        statement.Effect === "Allow" &&
+        anyone &&
+        (actions.includes("s3:GetObject") || actions.includes("s3:*")) &&
+        list(statement.Resource).some((resource) =>
+          new RegExp(
+            `^${resource.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`,
+          ).test(arn),
+        )
+      );
+    });
+  }
   const objectsDir = join(options.dir, "objects");
   const metaDir = join(options.dir, "meta");
   const uploadsDir = join(options.dir, "uploads");
@@ -84,7 +123,6 @@ export function createFakeS3(options: FakeS3Options) {
     return {
       contentType: request.headers.get("content-type") ?? "binary/octet-stream",
       cacheControl: request.headers.get("cache-control") ?? undefined,
-      publicRead: request.headers.get("x-amz-acl") === "public-read",
       meta,
     };
   }
@@ -199,17 +237,19 @@ export function createFakeS3(options: FakeS3Options) {
       return error(403, code, message ?? code);
     }
 
-    // Anyone may read a public file; everything else needs the key.
+    // Anyone may read what the bucket policy makes public; everything else needs the key.
+    // (A missing object is 403 too: without list permission, S3 won't say it's missing.)
     if (!signedIn) {
-      const found = key ? readObject(key) : null;
-      if (
-        (method === "GET" || method === "HEAD") &&
-        found?.record.publicRead &&
-        !q.has("uploadId")
-      ) {
+      const found = key && publicReadable(key) ? readObject(key) : null;
+      if ((method === "GET" || method === "HEAD") && found && !q.has("uploadId")) {
         return serveObject(request, found);
       }
       return error(403, "AccessDenied");
+    }
+
+    const acl = request.headers.get("x-amz-acl");
+    if (acl !== null && acl !== "private") {
+      return error(400, "InvalidArgument", `Unsupported value for canned acl '${acl}'`);
     }
 
     if (!key) return bucketRequest(request, q);
@@ -392,6 +432,27 @@ export function createFakeS3(options: FakeS3Options) {
   }
 
   async function bucketRequest(request: Request, q: URLSearchParams): Promise<Response> {
+    if (q.has("policy")) {
+      if (request.method === "PUT") {
+        try {
+          policy = JSON.parse(await request.text());
+        } catch {
+          return error(400, "MalformedPolicy", "Policies must be valid JSON");
+        }
+        return new Response(null, { status: 204 });
+      }
+      if (request.method === "GET") {
+        return policy
+          ? new Response(JSON.stringify(policy), {
+              headers: { "content-type": "application/json" },
+            })
+          : error(404, "NoSuchBucketPolicy", "The bucket policy does not exist");
+      }
+      if (request.method === "DELETE") {
+        policy = null;
+        return new Response(null, { status: 204 });
+      }
+    }
     if (request.method === "PUT" && q.has("cors")) {
       allowedOrigins = [
         ...(await request.text()).matchAll(/<AllowedOrigin>([^<]*)<\/AllowedOrigin>/g),

@@ -1,6 +1,7 @@
 // Where the photo and video files live: a bucket in S3-compatible object storage
 // (DreamObjects, on DreamHost). The Worker holds the storage key; browsers never see it.
-//   files/<name>  the finished files, readable by anyone (the names are unguessable);
+//   files/<name>  the finished files, readable by anyone (the names are unguessable), by the
+//                 bucket's policy (set up by scripts/media-setup.ts);
 //   trash/<name>  deleted files, private, kept 7 days so a delete can be undone.
 // A browser uploads a file itself, straight to the bucket, as a multipart upload: the API
 // starts the upload and hands out a signed link for each part (see uploadTicket).
@@ -110,7 +111,6 @@ function publicFile(name: string): ObjectHeaders {
   return {
     contentType: CONTENT_TYPES[extOf(name)] ?? "application/octet-stream",
     cacheControl: FILE_CACHE_CONTROL,
-    publicRead: true,
   };
 }
 
@@ -191,7 +191,6 @@ export function mediaHost(env: MediaEnv, fetcher?: Fetcher): MediaHost | null {
   async function moveToTrash(name: string, meta: Record<string, unknown>) {
     const copied = await s3.copyObject(fileKey(name), trashKey(name), {
       contentType: CONTENT_TYPES[extOf(name)] ?? "application/octet-stream",
-      publicRead: false,
       meta: { [TRASH_META]: encodeMeta(meta) },
     });
     if (copied) await s3.deleteObject(fileKey(name));
