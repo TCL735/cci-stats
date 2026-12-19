@@ -35,7 +35,7 @@ export const publicRoutes = new Hono<AppContext>()
     const slug = slugParam(c);
     const year = yearParam(c);
     return withPublicCache(c, async () => {
-      const season = await publicSeason(c.env.DB, slug, year, mediaHost(c.env)?.fileUrl ?? null);
+      const season = await publicSeason(c.env.DB, slug, year, mediaHost(c.env)?.fileUrls ?? null);
       return season ? c.json(season) : c.json({ error: "Not found" }, 404);
     });
   });

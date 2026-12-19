@@ -1,11 +1,11 @@
 // `npm run media:setup -- --bucket-url <url> [--put]`: sets up the bucket that holds session
 // photos and videos (README → Photos and videos), with the storage key typed in when asked:
 //   1. creates the bucket (fine if you already own it);
-//   2. lets the site's admin portal upload to it from the browser (CORS), and makes the
-//      finished files (files/*) readable by anyone with a bucket policy; nothing else is;
+//   2. lets the site's admin portal upload to it from the browser (CORS), and checks the
+//      bucket is private;
 //   3. checks the whole upload flow for real: a multipart upload through a signed link, sent
-//      the way a browser sends it, put together, readable by anyone, then moved to the
-//      private trash and deleted;
+//      the way a browser sends it, put together, refused without a link but shown through a
+//      signed viewing link (as pages show files), then moved to the trash and deleted;
 //   4. with --put, stores the key as the production Worker's secrets.
 // Nothing is printed that would reveal the secret key.
 //
@@ -20,7 +20,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { AwsClient } from "aws4fetch";
-import { publicReadPolicy, s3Client } from "../worker/media/s3.ts";
+import { s3Client } from "../worker/media/s3.ts";
 
 const { values } = parseArgs({
   options: {
@@ -124,25 +124,12 @@ async function main() {
   }
   step(`browsers on ${origins.join(", ")} may upload`);
 
-  // Finished files are public through the bucket's policy: DreamObjects refuses per-file
-  // public-read ACLs. Everything outside files/ (the trash) stays private.
-  const bucketName = decodeURIComponent(
-    new URL(bucketUrl as string).pathname.split("/").filter(Boolean).pop() ?? "",
-  );
-  const policySet = await aws.fetch(`${bucketUrl}/?policy`, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: publicReadPolicy(bucketName, "files/"),
-  });
-  if (!policySet.ok) {
-    throw new Error(
-      `Couldn't make finished files public (bucket policy): ${policySet.status} ${(await policySet.text()).slice(0, 300)}`,
-    );
-  }
+  // Everything in the bucket stays private (DreamObjects refuses public-read ACLs and bucket
+  // policies); pages show files through presigned viewing links the Worker hands out.
   const listing = await fetch(`${bucketUrl}/?list-type=2`);
   await listing.body?.cancel();
   if (listing.ok) throw new Error("Anyone can list the bucket's files; it should be private");
-  step("finished files (files/) are public; the list of files and everything else is private");
+  step("the bucket is private: nobody can list or read it without the key or a signed link");
 
   // 3. The upload flow, for real.
   const name = `setup-check-${randomBytes(6).toString("hex")}.jpg`;
@@ -176,25 +163,30 @@ async function main() {
     if (head?.size !== data.length) throw new Error("The finished file is the wrong size");
     step("the parts are put together into the file");
 
-    const pub = await fetch(s3.objectUrl(key));
-    const body = new Uint8Array(await pub.arrayBuffer());
+    const bare = await fetch(s3.objectUrl(key));
+    await bare.body?.cancel();
+    if (bare.ok)
+      throw new Error("Anyone can read files without a signed link; they should be private");
+    const day = new Date();
+    day.setUTCHours(0, 0, 0, 0);
+    const viewLink = await s3.presign("GET", key, {}, 7 * 24 * 60 * 60, day);
+    const view = await fetch(viewLink, { headers: { origin, range: "bytes=0-" } });
+    const body = new Uint8Array(await view.arrayBuffer());
     if (
-      !pub.ok ||
+      !view.ok ||
       body.length !== data.length ||
-      pub.headers.get("content-type") !== "image/jpeg"
+      view.headers.get("content-type") !== "image/jpeg"
     ) {
       throw new Error(
-        `Visitors can't load the file: ${pub.status} ${pub.headers.get("content-type")}`,
+        `A signed viewing link doesn't show the file: ${view.status} ${view.headers.get("content-type")}`,
       );
     }
-    step(`anyone can load it (${s3.objectUrl(key)})`);
+    step("a signed viewing link (as pages use) shows the file; without one it's refused");
 
     await s3.copyObject(key, `trash/${name}`, { contentType: "image/jpeg" });
     await s3.deleteObject(key);
-    const hidden = await fetch(s3.objectUrl(`trash/${name}`));
-    await hidden.body?.cancel();
-    if (hidden.ok) throw new Error("Trashed files can be read by anyone; they should be private");
-    step("deleted files go to a private trash");
+    if (!(await s3.headObject(`trash/${name}`))) throw new Error("The file didn't reach the trash");
+    step("deleting moves a file to the trash");
   } finally {
     await s3.abortMultipartUpload(key, uploadId).catch(() => {});
     await s3.deleteObject(key).catch(() => {});

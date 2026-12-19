@@ -82,14 +82,14 @@ interface MediaRow {
 
 /**
  * A persona's visible sessions for one season, with their finished photos and videos, or
- * null if the persona/season isn't public. `fileUrl` turns a media file name into its URL on
- * storage; without one (uploads not set up) sessions list no media.
+ * null if the persona/season isn't public. `fileUrls` gives the files' viewing links; without
+ * it (uploads not set up) sessions list no media.
  */
 export async function publicSeason(
   db: D1Database,
   slug: string,
   year: number,
-  fileUrl: ((name: string) => string) | null = null,
+  fileUrls: ((names: string[]) => Promise<(name: string) => string>) | null = null,
 ): Promise<SeasonResponse | null> {
   const [persona] = await publicPersonaSummaries(db, slug);
   if (!persona?.seasons.some((s) => s.year === year)) return null;
@@ -106,7 +106,7 @@ export async function publicSeason(
     .all<SessionRow>();
 
   const media = new Map<number, PublicMedia[]>();
-  if (fileUrl) {
+  if (fileUrls) {
     const { results: rows } = await db
       .prepare(
         `SELECT m.id, m.session_id, m.kind, m.ext, m.width, m.height, m.duration_seconds,
@@ -120,6 +120,7 @@ export async function publicSeason(
       )
       .bind(slug, from, to)
       .all<MediaRow>();
+    const fileUrl = await fileUrls(rows.map((row) => `${row.id}.${row.ext}`));
     for (const row of rows) {
       const list = media.get(row.session_id) ?? [];
       list.push({

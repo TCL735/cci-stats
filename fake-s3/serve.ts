@@ -2,7 +2,6 @@
 // for local development, keeping files under .wrangler/media-dev/. Point .dev.vars at it,
 // with its key in the URL (see mediaConfig in worker/media/host.ts):
 //   MEDIA_BUCKET_URL=http://dev:dev-secret@localhost:8790/cci-media
-import { publicReadPolicy } from "../worker/media/s3.ts";
 import { createFakeS3, serveFakeS3 } from "./fake-s3.ts";
 
 const PORT = 8790;
@@ -12,9 +11,8 @@ const fake = createFakeS3({
   bucket: "cci-media",
   accessKeyId: "dev",
   secretAccessKey: "dev-secret",
+  // Private, like the real bucket: pages show files through signed viewing links.
   allowedOrigins: ["http://localhost:5173", "http://127.0.0.1:5173"],
-  // As `npm run media:setup` sets up the real bucket: finished files public, the rest private.
-  policy: publicReadPolicy("cci-media", "files/"),
 });
 
 serveFakeS3(fake).listen(PORT, () => {

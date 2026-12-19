@@ -109,12 +109,16 @@ describe("the S3 stand-in", () => {
     expect(await s3.copyObject("files/nope.jpg", "trash/nope.jpg", jpeg)).toBe(false);
   });
 
-  it("lets anyone read only what the bucket policy makes public", async () => {
+  it("serves a presigned viewing link, and with a bucket policy, public reads", async () => {
+    const day = new Date();
+    day.setUTCHours(0, 0, 0, 0);
+    const view = await s3.presign("GET", "other/x.jpg", {}, 7 * 24 * 3600, day);
     expect((await visit(`${bucketUrl}/files/b.jpg`)).status).toBe(200);
     expect((await visit(`${bucketUrl}/files/missing.jpg`)).status).toBe(403);
     const signed = await s3.presign("PUT", "other/x.jpg", {}, 60);
     expect((await visit(signed, { method: "PUT", body: "x" })).status).toBe(200);
     expect((await visit(`${bucketUrl}/other/x.jpg`)).status).toBe(403);
+    expect(await (await visit(view)).text()).toBe("x");
   });
 
   it("refuses canned ACLs other than private, as DreamObjects does", async () => {

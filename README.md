@@ -237,10 +237,14 @@ was taken; Escape, the Close button or a tap outside closes it
 **Where the files live.** In a DreamObjects bucket: DreamHost's S3-compatible object storage,
 on the site owner's DreamHost account (a separate service from their web hosting, whose terms
 don't allow serving files to a site hosted elsewhere). Visitors load files straight from the
-bucket; their bytes never pass through Cloudflare. The bucket holds `files/<name>` (readable by
-anyone, by the bucket's policy; the names are 22 random characters) and `trash/<name>`
-(private). DreamObjects refuses per-file public-read ACLs, so the policy is the only thing that
-makes files public.
+bucket; their bytes never pass through Cloudflare. The bucket holds `files/<name>` (the names
+are 22 random characters) and `trash/<name>`. **Everything in it is private**: DreamObjects
+refuses both public-read ACLs and bucket policies. Pages show a file through a presigned
+viewing link the Worker puts in the API response (`fileUrls` in `worker/media/host.ts`): signed
+as of the start of the UTC day and valid for 7 days, so a link stays the same all day (browsers
+cache the file) and has at least 6 days left when handed out. Public responses are cached per
+day to match. Only visible media get links, so hiding a session stops new links at once; a
+link already handed out keeps working until it expires.
 
 **How an upload works** (`worker/media/host.ts`, S3 calls in `worker/media/s3.ts`).
 
@@ -282,8 +286,9 @@ Within 7 days. There's no button yet; call the API as an admin (see [API](#api) 
 2. **Bucket and key:** in your own terminal, run
    `npm run media:setup -- --bucket-url <endpoint>/<bucket name> --put` and type in the key
    when asked (the secret part is hidden). It creates the bucket, lets the admin portal upload
-   from `https://cci.vegas`, makes `files/` public with a bucket policy, checks a real upload,
-   public read and the private trash end to end, and stores the key as the Worker's secrets.
+   from `https://cci.vegas`, checks the bucket is private, then checks a real upload, viewing
+   it through a signed link (and being refused without one) and the trash end to end, and
+   stores the key as the Worker's secrets.
 3. **Turn it on:** set `MEDIA_BUCKET_URL` in `wrangler.jsonc` to the bucket URL, allow its
    host in the content security policy (`img-src`, `media-src`, `connect-src` in
    `public/_headers`), and merge. Until then the media API answers 503 and the cron job does
@@ -348,10 +353,11 @@ If usage ever outgrows the free plan, Workers Paid is about $5/month.
 - Admin API: Cloudflare Access in front; the Worker also verifies the Access token itself
   (signature, issuer, audience, expiry) and fails closed if Access isn't configured.
   No `*.workers.dev` or preview URLs exist that could bypass it.
-- Photo and video storage: browsers can upload only through links the Worker signed, each
-  for one part of one file name the Worker chose, for 6 hours. The Worker checks each
-  finished file's size and its type by its first bytes, and serves it with a fixed media type
-  from a different site than cci.vegas, so nothing uploaded can run as a script there. Only
+- Photo and video storage: the bucket is private; nothing can be listed or read without the
+  key or a link the Worker signed. Uploads use links for one part of one file name the Worker
+  chose, for 6 hours; viewing links last a week. The Worker checks each finished file's size
+  and its type by its first bytes, and storage serves it with a fixed media type from a
+  different site than cci.vegas, so nothing uploaded can run as a script there. Only
   `https://cci.vegas` may upload from a browser (the bucket's CORS rule).
 - All SQL uses bound parameters. Input is validated with Zod (lengths, real dates, whole cents).
   Writes require `Content-Type: application/json`, which blocks cross-site form posts.

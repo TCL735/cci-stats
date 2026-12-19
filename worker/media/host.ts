@@ -1,8 +1,9 @@
 // Where the photo and video files live: a bucket in S3-compatible object storage
 // (DreamObjects, on DreamHost). The Worker holds the storage key; browsers never see it.
-//   files/<name>  the finished files, readable by anyone (the names are unguessable), by the
-//                 bucket's policy (set up by scripts/media-setup.ts);
-//   trash/<name>  deleted files, private, kept 7 days so a delete can be undone.
+//   files/<name>  the finished files;
+//   trash/<name>  deleted files, kept 7 days so a delete can be undone.
+// Everything in the bucket is private (DreamObjects can't make files public). Pages show a
+// file through a presigned viewing link the Worker hands out (see fileUrls), valid for a week.
 // A browser uploads a file itself, straight to the bucket, as a multipart upload: the API
 // starts the upload and hands out a signed link for each part (see uploadTicket).
 import { HTTPException } from "hono/http-exception";
@@ -13,6 +14,13 @@ export type { Fetcher } from "./s3";
 
 /** How long a browser has to finish (or resume) one upload with the links it was given. */
 const UPLOAD_TICKET_SECONDS = 6 * 60 * 60;
+/**
+ * Viewing links are signed as of the start of the current UTC day and last 7 days (the most
+ * S3 signatures allow), so a link is the same all day (browsers cache the file) and has at
+ * least 6 days left whenever it's handed out. Public responses are cached per day to match
+ * (see cache.ts).
+ */
+const VIEW_LINK_SECONDS = 7 * 24 * 60 * 60;
 /** A finished file's name and contents never change, so it can be cached for good. */
 const FILE_CACHE_CONTROL = "public, max-age=31536000, immutable";
 /** The metadata on a trashed file that holds the details needed to restore it. */
@@ -58,7 +66,8 @@ export class MediaHostError extends HTTPException {
 }
 
 export interface MediaHost {
-  fileUrl(name: string): string;
+  /** Viewing links for these files; the result looks a link up by file name. */
+  fileUrls(names: string[]): Promise<(name: string) => string>;
   /** Starts the multipart upload for a new file; returns its upload id. */
   startUpload(name: string): Promise<string>;
   /**
@@ -197,7 +206,19 @@ export function mediaHost(env: MediaEnv, fetcher?: Fetcher): MediaHost | null {
   }
 
   const host: MediaHost = {
-    fileUrl: (name) => s3.objectUrl(fileKey(name)),
+    async fileUrls(names) {
+      const today = new Date();
+      today.setUTCHours(0, 0, 0, 0);
+      const links = new Map(
+        await Promise.all(
+          [...new Set(names)].map(
+            async (name) =>
+              [name, await s3.presign("GET", fileKey(name), {}, VIEW_LINK_SECONDS, today)] as const,
+          ),
+        ),
+      );
+      return (name) => links.get(name) ?? "";
+    },
 
     startUpload: (name) => s3.createMultipartUpload(fileKey(name), publicFile(name)),
 
@@ -330,7 +351,7 @@ export function mediaHost(env: MediaEnv, fetcher?: Fetcher): MediaHost | null {
   const wrapped = {} as MediaHost;
   for (const [key, value] of Object.entries(host)) {
     (wrapped as unknown as Record<string, unknown>)[key] =
-      typeof value === "function" && key !== "fileUrl"
+      typeof value === "function"
         ? async (...args: unknown[]) => {
             try {
               return await (value as (...a: unknown[]) => Promise<unknown>)(...args);

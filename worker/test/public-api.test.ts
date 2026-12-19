@@ -215,6 +215,12 @@ describe("photos and videos on season pages", () => {
     return { id };
   }
 
+  /** A signed viewing link to a file (see fileUrls in worker/media/host.ts). */
+  const viewLink = (name: string) =>
+    new RegExp(
+      `^https://storage\\.example/cci-media/files/${name.replace(".", "\\.")}\\?X-Amz-Expires=604800&.*X-Amz-Signature=[0-9a-f]{64}$`,
+    );
+
   it("lists a public session's finished photos and videos, in order, with their URLs", async () => {
     const { id } = await seedWithMedia("proof-a");
     const { json } = await h.call("/api/personas/proof-a/seasons/2026", { envOverrides: MEDIA });
@@ -222,7 +228,7 @@ describe("photos and videos on season pages", () => {
     expect(json.sessions[0].media).toEqual([
       {
         kind: "photo",
-        url: `https://storage.example/cci-media/files/${id("p")}.jpg`,
+        url: expect.stringMatching(viewLink(`${id("p")}.jpg`)),
         width: 2560,
         height: 1920,
         durationSeconds: null,
@@ -230,7 +236,7 @@ describe("photos and videos on season pages", () => {
       },
       {
         kind: "video",
-        url: `https://storage.example/cci-media/files/${id("v")}.mov`,
+        url: expect.stringMatching(viewLink(`${id("v")}.mov`)),
         width: 1920,
         height: 1080,
         durationSeconds: 21.5,
