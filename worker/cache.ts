@@ -37,9 +37,12 @@ export async function withPublicCache(
 
   const key = new URL(c.req.url);
   key.searchParams.set("v", `${RESPONSE_SHAPE}.${await dataVersion(c.env.DB)}`);
-  // Media URLs are built from MEDIA_BUCKET_URL, and only shown once uploads are set up, so a
-  // change to either must not serve old responses.
-  key.searchParams.set("m", mediaConfig(c.env)?.bucketUrl ?? "");
+  // Media links are built from MEDIA_BUCKET_URL, and only shown once uploads are set up, so a
+  // change to either must not serve old responses. They're signed per day and last a week
+  // (media/host.ts), so responses carrying them are cached per day too.
+  const media = mediaConfig(c.env);
+  key.searchParams.set("m", media?.bucketUrl ?? "");
+  if (media) key.searchParams.set("d", new Date().toISOString().slice(0, 10));
 
   const hit = await cache.match(key.toString());
   if (hit) return forBrowser(hit);

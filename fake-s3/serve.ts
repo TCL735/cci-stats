@@ -11,6 +11,7 @@ const fake = createFakeS3({
   bucket: "cci-media",
   accessKeyId: "dev",
   secretAccessKey: "dev-secret",
+  // Private, like the real bucket: pages show files through signed viewing links.
   allowedOrigins: ["http://localhost:5173", "http://127.0.0.1:5173"],
 });
 

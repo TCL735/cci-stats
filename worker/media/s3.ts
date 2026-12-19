@@ -51,12 +51,34 @@ export interface MultipartUpload {
   initiated: string;
 }
 
-/** How a stored file is served: its type, caching, and whether anyone may read it. */
+/**
+ * How a stored file is served: its type and caching. Who may read it isn't set per file:
+ * DreamObjects refuses canned ACLs like public-read (and bucket policies), so everything
+ * stays private and is read through presigned links (see presign).
+ */
 export interface ObjectHeaders {
   contentType: string;
   cacheControl?: string;
-  publicRead: boolean;
   meta?: Record<string, string>;
+}
+
+/**
+ * A bucket policy that lets anyone read the objects under `prefix`, and nothing else. Not
+ * used against DreamObjects, which refuses bucket policies; the stand-in understands it.
+ */
+export function publicReadPolicy(bucket: string, prefix: string): string {
+  return JSON.stringify({
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Sid: "PublicReadFiles",
+        Effect: "Allow",
+        Principal: "*",
+        Action: ["s3:GetObject"],
+        Resource: [`arn:aws:s3:::${bucket}/${prefix}*`],
+      },
+    ],
+  });
 }
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -126,10 +148,7 @@ export function s3Client(config: S3Config, fetcher: Fetcher = (request) => fetch
   }
 
   function objectHeaders(h: ObjectHeaders): Record<string, string> {
-    const headers: Record<string, string> = {
-      "content-type": h.contentType,
-      "x-amz-acl": h.publicRead ? "public-read" : "private",
-    };
+    const headers: Record<string, string> = { "content-type": h.contentType };
     if (h.cacheControl) headers["cache-control"] = h.cacheControl;
     for (const [k, v] of Object.entries(h.meta ?? {})) headers[`x-amz-meta-${k}`] = v;
     return headers;
@@ -139,19 +158,21 @@ export function s3Client(config: S3Config, fetcher: Fetcher = (request) => fetch
     /** Where anyone can read a public-read object. */
     objectUrl: (key: string) => url(key),
 
-    /** A link that lets whoever holds it do one request (e.g. PUT one part) until it expires. */
+    /**
+     * A link that lets whoever holds it do one request (e.g. PUT one part) until it expires.
+     * `signedAt` (default now) fixes the signing time, so the same link comes out all day.
+     */
     async presign(
       method: string,
       key: string,
       query: Record<string, string>,
       expiresSeconds: number,
+      signedAt?: Date,
     ) {
+      const datetime = signedAt?.toISOString().replace(/[:-]|\.\d{3}/g, "");
       const signed = await aws.sign(
         url(key, { ...query, "X-Amz-Expires": String(expiresSeconds) }),
-        {
-          method,
-          aws: { signQuery: true },
-        },
+        { method, aws: { signQuery: true, datetime } },
       );
       return signed.url;
     },

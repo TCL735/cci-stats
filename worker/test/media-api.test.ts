@@ -26,7 +26,7 @@ let storageDown = false;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "cci-media-api-"));
-  fake = createFakeS3({ dir, bucket: "cci-media", ...KEY });
+  fake = createFakeS3({ dir, bucket: "cci-media", ...KEY }); // private, like DreamObjects
   h = await startHarness({
     env: {
       MEDIA_BUCKET_URL: BUCKET_URL,
@@ -118,7 +118,8 @@ async function readyPhoto(sessionId: number, size = 2000) {
   return { ...done.json, data } as { id: string; url: string; data: Uint8Array };
 }
 
-const fileName = (media: { url: string }) => media.url.slice(media.url.lastIndexOf("/") + 1);
+/** The file's name in storage, from its viewing link. */
+const fileName = (media: { url: string }) => new URL(media.url).pathname.split("/").pop() as string;
 
 describe("uploading", () => {
   it("tells the portal whether uploads are set up", async () => {
@@ -186,7 +187,13 @@ describe("uploading", () => {
       uploadedBy: MANAGER,
     });
     expect(media.id).toMatch(/^[A-Za-z0-9_-]{22}$/);
-    expect(media.url).toBe(`${BUCKET_URL}/files/${media.id}.jpg`);
+    // A viewing link: signed as of the start of today, for 7 days, so it's the same all day.
+    const link = new URL(media.url);
+    expect(`${link.origin}${link.pathname}`).toBe(`${BUCKET_URL}/files/${media.id}.jpg`);
+    expect(link.searchParams.get("X-Amz-Expires")).toBe("604800");
+    expect(link.searchParams.get("X-Amz-Date")).toBe(
+      `${new Date().toISOString().slice(0, 10).replace(/-/g, "")}T000000Z`,
+    );
     expect(upload).toMatchObject({ bytes: size, partBytes: MEDIA_PART_BYTES });
     expect(upload.parts.map((p: { number: number }) => p.number)).toEqual([1, 2]);
     expect(upload.parts[0].url).toMatch(
@@ -215,8 +222,10 @@ describe("uploading", () => {
     });
     expect(done.status).toBe(200);
     expect(done.json.status).toBe("ready");
-    // Anyone can load the finished file, with no key, and keep it cached.
-    const served = await visit(media.url);
+    // Anyone with the viewing link can load the finished file and keep it cached; without
+    // the link, storage refuses.
+    expect((await visit(`${BUCKET_URL}/files/${media.id}.jpg`)).status).toBe(403);
+    const served = await visit(done.json.url);
     expect(served.headers.get("content-type")).toBe("image/jpeg");
     expect(served.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(data);
@@ -272,9 +281,9 @@ describe("uploading", () => {
       durationSeconds: 21.5,
     });
     expect(mov.json.media).toMatchObject({ kind: "video", durationSeconds: 21.5 });
-    expect(mov.json.media.url).toMatch(/\.mov$/);
+    expect(fileName(mov.json.media)).toMatch(/\.mov$/);
     const mp4 = await startUpload(sessionId, { contentType: "video/mp4", bytes: 5000 });
-    expect(mp4.json.media.url).toMatch(/\.mp4$/);
+    expect(fileName(mp4.json.media)).toMatch(/\.mp4$/);
     const png = await startUpload(sessionId, { contentType: "image/png", bytes: 5000 });
     expect(png.status).toBe(400);
   });
@@ -355,7 +364,7 @@ describe("deleting", () => {
     expect((await h.call(`/api/admin/sessions/${sessionId}/media`, { as: MANAGER })).json).toEqual(
       [],
     );
-    expect((await visit(photo.url)).status).toBe(403); // gone (S3 says 403 to strangers)
+    expect((await visit(photo.url)).status).toBe(404); // gone from files/
     expect(fake.has(`trash/${fileName(photo)}`)).toBe(true);
 
     const trash = await h.call("/api/admin/media/trash", { as: ADMIN });
@@ -484,10 +493,7 @@ describe("daily cleanup", () => {
     // An upload storage still has but the database never heard of (say the Worker failed
     // between starting it and saving its id).
     const s3 = s3Client({ bucketUrl: BUCKET_URL, region: "us-east-1", ...KEY }, fake.fetch);
-    await s3.createMultipartUpload("files/orphan.jpg", {
-      contentType: "image/jpeg",
-      publicRead: true,
-    });
+    await s3.createMultipartUpload("files/orphan.jpg", { contentType: "image/jpeg" });
     fake.ageUploads(2 * 24 * 3600, "files/orphan.jpg");
 
     const summary = await cleanUpMedia(h.env, fake.fetch);

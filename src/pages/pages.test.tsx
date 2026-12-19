@@ -137,7 +137,7 @@ describe("season page", () => {
 describe("photos and videos on a season page", () => {
   const photo: PublicMedia = {
     kind: "photo",
-    url: "https://media.cci.vegas/files/pppppppppppppppppppppp.jpg",
+    url: "https://s3.us-east-005.dream.io/cci-vegas-media/files/pppppppppppppppppppppp.jpg",
     width: 2560,
     height: 1920,
     durationSeconds: null,
@@ -145,7 +145,7 @@ describe("photos and videos on a season page", () => {
   };
   const video: PublicMedia = {
     kind: "video",
-    url: "https://media.cci.vegas/files/vvvvvvvvvvvvvvvvvvvvvv.mov",
+    url: "https://s3.us-east-005.dream.io/cci-vegas-media/files/vvvvvvvvvvvvvvvvvvvvvv.mov",
     width: 1920,
     height: 1080,
     durationSeconds: 21.5,

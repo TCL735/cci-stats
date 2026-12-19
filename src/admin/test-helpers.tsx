@@ -115,7 +115,7 @@ export function savedMedia(overrides: Partial<AdminMedia> = {}): AdminMedia {
     id,
     sessionId: 100,
     kind: "photo",
-    url: `https://media.cci.vegas/files/${id}.jpg`,
+    url: `https://s3.us-east-005.dream.io/cci-vegas-media/files/${id}.jpg`,
     bytes: 1000,
     width: 100,
     height: 80,

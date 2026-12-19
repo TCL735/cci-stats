@@ -63,6 +63,12 @@ async function requireMedia(c: Ctx) {
   return row;
 }
 
+/** Rows as the portal sees them, each with a viewing link. */
+async function adminMedia(host: MediaHost, rows: media.MediaRow[]) {
+  const fileUrl = await host.fileUrls(rows.map(media.fileName));
+  return rows.map((row) => media.toAdminMedia(row, fileUrl));
+}
+
 export function adminRoutes(options: AppOptions) {
   /** The photo and video storage, or 503 while uploads aren't set up (README → Photos and videos). */
   function requireMediaHost(c: Ctx): MediaHost {
@@ -212,7 +218,7 @@ export function adminRoutes(options: AppOptions) {
         await requireSession(c, id);
         const host = requireMediaHost(c);
         const rows = await media.listMedia(c.env.DB, id);
-        return c.json(rows.map((row) => media.toAdminMedia(row, host.fileUrl)));
+        return c.json(await adminMedia(host, rows));
       })
       .post("/sessions/:id/media", async (c) => {
         const sessionId = idParam(c);
@@ -234,7 +240,8 @@ export function adminRoutes(options: AppOptions) {
         }
         await media.setUploadId(c.env.DB, id, uploadId);
         const upload = await host.uploadTicket(name, uploadId, row.bytes, { fresh: true });
-        return c.json({ media: media.toAdminMedia(row, host.fileUrl), upload }, 201);
+        const [created] = await adminMedia(host, [row]);
+        return c.json({ media: created, upload }, 201);
       })
       .put("/sessions/:id/media/order", async (c) => {
         const sessionId = idParam(c);
@@ -243,7 +250,7 @@ export function adminRoutes(options: AppOptions) {
         const { ids } = await readJson(c, mediaOrderSchema);
         await media.setOrder(c.env.DB, sessionId, ids);
         const rows = await media.listMedia(c.env.DB, sessionId);
-        return c.json(rows.map((row) => media.toAdminMedia(row, host.fileUrl)));
+        return c.json(await adminMedia(host, rows));
       })
       .get("/media/trash", async (c) => {
         requireAdmin(c);
@@ -271,7 +278,7 @@ export function adminRoutes(options: AppOptions) {
         const meta = await host.restore(fileName);
         if (!existing) await media.insertRestored(c.env.DB, meta ?? item.meta ?? {});
         const row = await media.getMedia(c.env.DB, id);
-        return c.json(row && media.toAdminMedia(row, host.fileUrl));
+        return c.json(row && (await adminMedia(host, [row]))[0]);
       })
       .get("/media/:mediaId/upload", async (c) => {
         const row = await requireMedia(c);
@@ -298,7 +305,7 @@ export function adminRoutes(options: AppOptions) {
           await media.markReady(c.env.DB, row.id);
         }
         const updated = await media.getMedia(c.env.DB, row.id);
-        return c.json(updated && media.toAdminMedia(updated, host.fileUrl));
+        return c.json(updated && (await adminMedia(host, [updated]))[0]);
       })
       .delete("/media/:mediaId", async (c) => {
         const row = await requireMedia(c);
