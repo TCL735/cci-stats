@@ -30,6 +30,7 @@ describe("legacy data import (migrations/0002)", () => {
       rewardsProgram: "CET",
       game: "$25 Craps",
       featureBet: "Repeater",
+      tableNumber: null, // older sessions have none
       buyInCents: 2_000_000,
       colorUpCents: 1_254_500,
     });

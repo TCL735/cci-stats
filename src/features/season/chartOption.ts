@@ -70,8 +70,9 @@ export function axisDateLabel(time: number): string {
 }
 
 /**
- * Tooltip HTML for one trip. `name` labels whose trip it is when the chart has several lines.
- * Every piece of user-entered data is escaped before it's inserted.
+ * Tooltip HTML for one day's play. `name` labels whose it is when the chart has several
+ * lines. The result is "Session" for a day with one session and "Day" for a day with
+ * several, which are then listed one by one. User-entered data is escaped before it's inserted.
  */
 export function tooltipHtml(trip: Trip<Session>, cumulativeCents: number, name?: string): string {
   const venues = trip.sessions
@@ -81,7 +82,7 @@ export function tooltipHtml(trip: Trip<Session>, cumulativeCents: number, name?:
     `<div class="space-y-1 text-sm text-muted">`,
     name ? `<div class="font-bold text-white">${escapeHtml(name)}</div>` : "",
     `<div class="font-bold text-gold">${formatDate(trip.date, "long")}</div>`,
-    `<div>Trip: ${money(trip.netCents)}</div>`,
+    `<div>${trip.sessions.length > 1 ? "Day" : "Session"}: ${money(trip.netCents)}</div>`,
     `<div>Season: ${money(cumulativeCents)}</div>`,
     `<ul>${venues}</ul>`,
     `</div>`,

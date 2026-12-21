@@ -3,6 +3,7 @@
 // quick on a phone.
 import { useId } from "react";
 import { parseDollars } from "../../shared/money";
+import { TABLE_NUMBER_MAX } from "../../shared/schema";
 import { Money } from "../components/Money";
 import {
   type FieldErrors,
@@ -105,24 +106,42 @@ export function SessionFields({ values, errors, onChange, venues, games }: Props
         ))}
       </datalist>
 
-      <Field
-        label="Game"
-        error={errors.game}
-        hint={values.game.trim() || games.length ? null : "For example: $25 Craps"}
-      >
-        {(a11y) => (
-          <input
-            {...a11y}
-            required
-            className={input}
-            list={`${listId}-games`}
-            autoComplete="off"
-            maxLength={80}
-            value={values.game}
-            onChange={text("game")}
-          />
-        )}
-      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field
+          label="Game"
+          error={errors.game}
+          hint={values.game.trim() || games.length ? null : "For example: $25 Craps"}
+        >
+          {(a11y) => (
+            <input
+              {...a11y}
+              required
+              className={input}
+              list={`${listId}-games`}
+              autoComplete="off"
+              maxLength={80}
+              value={values.game}
+              onChange={text("game")}
+            />
+          )}
+        </Field>
+        <Field
+          label="Table #"
+          error={errors.tableNumber}
+          hint={values.tableNumber.trim() ? null : "Optional. Like 252, or corner table"}
+        >
+          {(a11y) => (
+            <input
+              {...a11y}
+              className={input}
+              autoComplete="off"
+              maxLength={TABLE_NUMBER_MAX}
+              value={values.tableNumber}
+              onChange={text("tableNumber")}
+            />
+          )}
+        </Field>
+      </div>
       <datalist id={`${listId}-games`}>
         {games.map((game) => (
           <option key={game} value={game} />

@@ -51,6 +51,18 @@ describe("season chart", () => {
     expect(html).toContain(escapeHtml(`<img src=x onerror="alert(1)">`));
   });
 
+  it("calls a day with one session a session, and a day with several a day", () => {
+    const [one, two] = groupTrips([
+      session({ date: "2025-01-04", buyInCents: 100, colorUpCents: 50 }),
+      session({ date: "2025-01-05", buyInCents: 100, colorUpCents: 400 }),
+      session({ date: "2025-01-05", buyInCents: 100, colorUpCents: 0 }),
+    ]);
+    expect(tooltipHtml(defined(one), -50)).toMatch(/<div>Session: <span[^>]*>-\$0\.50</);
+    const day = tooltipHtml(defined(two), 150);
+    expect(day).toMatch(/<div>Day: <span[^>]*>\+\$2</);
+    expect(day).not.toMatch(/Trip|Session:/);
+  });
+
   it("leaves the persona's name out of the tooltip when there's only one line", () => {
     const html = tooltipFor(seasonChartOption([tenTon]), [{ seriesIndex: 0, dataIndex: 1 }]);
     expect(html).not.toContain("Ten Ton");

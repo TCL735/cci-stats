@@ -51,7 +51,7 @@ function PersonaCard({ persona }: { persona: PersonaSummary }) {
           </div>
           <Money cents={latest.netCents} signed className="text-2xl font-extrabold" />
           <div className="text-sm">
-            {latest.sessions} sessions · {latest.trips} trips
+            {latest.sessions} {latest.sessions === 1 ? "session" : "sessions"}
           </div>
         </div>
       ) : (

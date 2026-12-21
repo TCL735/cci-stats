@@ -18,6 +18,7 @@ const saved: AdminSession = {
   venue: "Palms",
   rewardsProgram: "Club Serrano",
   game: "$15 Craps",
+  tableNumber: "252",
   featureBet: null,
   buyInCents: 700_000,
   colorUpCents: 1_823_050,
@@ -78,6 +79,7 @@ describe("session form", () => {
         date: saved.date,
         venue: saved.venue,
         game: saved.game,
+        tableNumber: "252",
         featureBet: null,
         buyInCents: saved.buyInCents,
         colorUpCents: saved.colorUpCents,
@@ -233,6 +235,7 @@ describe("spreadsheet import", () => {
       "Date",
       "Location",
       "Game",
+      "Table #",
       "Feature bet",
       "Buy-in",
       "Color up",
@@ -244,7 +247,9 @@ describe("spreadsheet import", () => {
       "Notes",
       "Public",
     ]);
-    const filled = `${TEMPLATE_CSV}2026-12-06,Aria,$25 Craps,,500,750,,,,,,,\r\n`;
-    expect(readSheet(parseDelimited(filled), []).rows[0]?.errors).toEqual([]);
+    const filled = `${TEMPLATE_CSV}2026-12-06,Aria,$25 Craps,252,,500,750,,,,,,,\r\n`;
+    const [row] = readSheet(parseDelimited(filled), []).rows;
+    expect(row?.errors).toEqual([]);
+    expect(row?.input?.tableNumber).toBe("252");
   });
 });

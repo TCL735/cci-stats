@@ -3,7 +3,7 @@ import type { AdminSession, Session } from "../../shared/schema";
 
 export const SESSION_SELECT = `
   SELECT s.id, s.persona_id, s.date, v.name AS venue, v.rewards_program, s.game,
-         s.feature_bet, s.buy_in_cents, s.color_up_cents, s.duration_minutes, s.crew,
+         s.table_number, s.feature_bet, s.buy_in_cents, s.color_up_cents, s.duration_minutes, s.crew,
          s.dealer_grade, s.floor_grade, s.bonus, s.notes, s.is_public
   FROM sessions s
   JOIN venues v ON v.id = s.venue_id`;
@@ -15,6 +15,7 @@ export interface SessionRow {
   venue: string;
   rewards_program: string | null;
   game: string;
+  table_number: string | null;
   feature_bet: string | null;
   buy_in_cents: number;
   color_up_cents: number;
@@ -34,6 +35,7 @@ export function toSession(row: SessionRow): Session {
     venue: row.venue,
     rewardsProgram: row.rewards_program,
     game: row.game,
+    tableNumber: row.table_number,
     featureBet: row.feature_bet,
     buyInCents: row.buy_in_cents,
     colorUpCents: row.color_up_cents,
