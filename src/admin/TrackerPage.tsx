@@ -145,8 +145,8 @@ function TrackerView({ tracker }: { tracker: AdminPersona }) {
             <p className="mt-1">
               <Money cents={stats.netCents} signed className="text-2xl font-extrabold" />
               <span className="ml-2 text-sm">
-                {stats.sessions} {stats.sessions === 1 ? "session" : "sessions"} · {stats.trips}{" "}
-                {stats.trips === 1 ? "trip" : "trips"} · {formatMoney(stats.buyInCents)} bought in
+                {stats.sessions} {stats.sessions === 1 ? "session" : "sessions"} ·{" "}
+                {formatMoney(stats.buyInCents)} bought in
               </span>
             </p>
             {hiddenCount > 0 && (

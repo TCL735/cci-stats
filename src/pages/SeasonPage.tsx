@@ -60,7 +60,7 @@ export function SeasonPage() {
         >
           <SeasonChart
             lines={chartLines}
-            label={`Running win/loss for ${year}: ${formatMoney(stats.netCents, { signed: true })} over ${stats.trips} trips.`}
+            label={`Running win/loss for ${year}: ${formatMoney(stats.netCents, { signed: true })} over ${stats.sessions} ${stats.sessions === 1 ? "session" : "sessions"}.`}
           />
         </Suspense>
       </section>

@@ -45,34 +45,41 @@ export function cumulativeSeries<S extends DatedSession>(
   });
 }
 
+/** One session's result, for the season's best and worst. */
+export interface SessionResult {
+  date: string;
+  netCents: number;
+}
+
 export interface SeasonStats {
   netCents: number;
   buyInCents: number;
-  trips: number;
   sessions: number;
   winningSessions: number;
   losingSessions: number;
-  bestTrip: { date: string; netCents: number } | null;
-  worstTrip: { date: string; netCents: number } | null;
+  /** The single session that won the most, and the one that lost the most (the earlier on a tie). */
+  bestSession: SessionResult | null;
+  worstSession: SessionResult | null;
 }
 
 export function seasonStats(sessions: readonly DatedSession[]): SeasonStats {
-  const trips = groupTrips(sessions);
-  let best: Trip | null = null;
-  let worst: Trip | null = null;
-  for (const trip of trips) {
-    if (!best || trip.netCents > best.netCents) best = trip;
-    if (!worst || trip.netCents < worst.netCents) worst = trip;
+  const results = [...sessions]
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((s) => ({ date: s.date, netCents: netCents(s) }));
+  let best: SessionResult | null = null;
+  let worst: SessionResult | null = null;
+  for (const result of results) {
+    if (!best || result.netCents > best.netCents) best = result;
+    if (!worst || result.netCents < worst.netCents) worst = result;
   }
-  const nets = sessions.map(netCents);
+  const nets = results.map((r) => r.netCents);
   return {
     netCents: nets.reduce((sum, n) => sum + n, 0),
     buyInCents: sessions.reduce((sum, s) => sum + s.buyInCents, 0),
-    trips: trips.length,
     sessions: sessions.length,
     winningSessions: nets.filter((n) => n > 0).length,
     losingSessions: nets.filter((n) => n < 0).length,
-    bestTrip: best && { date: best.date, netCents: best.netCents },
-    worstTrip: worst && { date: worst.date, netCents: worst.netCents },
+    bestSession: best,
+    worstSession: worst,
   };
 }

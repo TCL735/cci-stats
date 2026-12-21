@@ -20,6 +20,8 @@ export const yearSchema = z.int().min(1900).max(2999);
 const id = z.int().positive();
 const cents = z.int().min(0).max(MAX_CENTS);
 const requiredText = (max: number) => z.string().trim().min(1).max(max);
+/** The longest table number ("252", "corner table by the cage"). */
+export const TABLE_NUMBER_MAX = 40;
 /** Optional free text: surrounding spaces trimmed, blank stored as null. */
 const optionalText = (max: number) =>
   z
@@ -72,6 +74,11 @@ export const sessionSchema = z.object({
   venue: z.string(),
   rewardsProgram: z.string().nullable(),
   game: z.string(),
+  /**
+   * Which table, as written on it ("252") or described ("corner table"). Defaults to none
+   * when absent, so a response cached by a browser just before a deploy still parses.
+   */
+  tableNumber: z.string().nullable().default(null),
   featureBet: z.string().nullable(),
   buyInCents: z.int(),
   colorUpCents: z.int(),
@@ -178,6 +185,7 @@ const sessionFields = {
   /** Casino name. Unknown names are added to the venue list automatically. */
   venue: requiredText(80),
   game: requiredText(80),
+  tableNumber: optionalText(TABLE_NUMBER_MAX),
   featureBet: optionalText(80),
   buyInCents: cents,
   colorUpCents: cents,

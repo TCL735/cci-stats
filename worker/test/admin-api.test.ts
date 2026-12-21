@@ -14,6 +14,7 @@ const session = {
   date: "2026-11-20",
   venue: "Aria",
   game: "$25 Crapless",
+  tableNumber: " 252 ",
   featureBet: "ATS",
   buyInCents: 500_000,
   colorUpCents: 812_500,
@@ -227,6 +228,7 @@ describe("sessions", () => {
       venue: "Aria",
       rewardsProgram: "MGM", // existing venue reused, case-insensitively
       notes: "shot was on", // trimmed
+      tableNumber: "252",
       crew: null,
       isPublic: true,
     });
@@ -241,14 +243,33 @@ describe("sessions", () => {
     const edited = await h.call(`/api/admin/sessions/${id}`, {
       method: "PATCH",
       as: MANAGER,
-      body: { colorUpCents: 400_000, venue: "Brand New Casino", notes: "" },
+      body: { colorUpCents: 400_000, venue: "Brand New Casino", notes: "", tableNumber: "" },
     });
     expect(edited.json).toMatchObject({
       colorUpCents: 400_000,
       venue: "Brand New Casino",
       notes: null,
+      tableNumber: null, // cleared
       isPublic: false,
     });
+    // An edit that leaves the table number out keeps it.
+    await h.call(`/api/admin/sessions/${id}`, {
+      method: "PATCH",
+      as: MANAGER,
+      body: { tableNumber: "Corner table" },
+    });
+    const kept = await h.call(`/api/admin/sessions/${id}`, {
+      method: "PATCH",
+      as: MANAGER,
+      body: { notes: "again" },
+    });
+    expect(kept.json.tableNumber).toBe("Corner table");
+    const tooLong = await h.call(`/api/admin/sessions/${id}`, {
+      method: "PATCH",
+      as: MANAGER,
+      body: { tableNumber: "x".repeat(41) },
+    });
+    expect(tooLong.status).toBe(400);
 
     const list = await h.call(`/api/admin/personas/${personaId}/sessions?year=2026`, {
       as: MANAGER,

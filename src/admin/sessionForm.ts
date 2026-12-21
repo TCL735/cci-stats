@@ -7,6 +7,7 @@ export interface SessionFormValues {
   date: string;
   venue: string;
   game: string;
+  tableNumber: string;
   buyIn: string;
   colorUp: string;
   featureBet: string;
@@ -33,6 +34,7 @@ export function emptyValues(date = todayIso()): SessionFormValues {
     date,
     venue: "",
     game: "",
+    tableNumber: "",
     buyIn: "",
     colorUp: "",
     featureBet: "",
@@ -55,6 +57,7 @@ export function valuesFromSession(session: AdminSession): SessionFormValues {
     date: session.date,
     venue: session.venue,
     game: session.game,
+    tableNumber: session.tableNumber ?? "",
     buyIn: dollarsInput(session.buyInCents),
     colorUp: dollarsInput(session.colorUpCents),
     featureBet: session.featureBet ?? "",
@@ -86,6 +89,7 @@ const FIELD_OF: Record<string, SessionField> = {
   date: "date",
   venue: "venue",
   game: "game",
+  tableNumber: "tableNumber",
   buyInCents: "buyIn",
   colorUpCents: "colorUp",
   featureBet: "featureBet",
@@ -132,6 +136,7 @@ export function toSessionInput(values: SessionFormValues): Converted {
     date: values.date,
     venue: values.venue,
     game: values.game,
+    tableNumber: values.tableNumber,
     buyInCents: buyInCents ?? 0,
     colorUpCents: colorUpCents ?? 0,
     featureBet: values.featureBet,

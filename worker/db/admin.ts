@@ -269,9 +269,9 @@ export async function createSessions(
   const insert = db.prepare(
     `INSERT INTO sessions (persona_id, venue_id, date, game, feature_bet, buy_in_cents,
                            color_up_cents, duration_minutes, crew, dealer_grade, floor_grade,
-                           bonus, notes, is_public)
+                           bonus, notes, is_public, table_number)
      VALUES (?1, (SELECT id FROM venues WHERE name = ?2), ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-             ?11, ?12, ?13, ?14)
+             ?11, ?12, ?13, ?14, ?15)
      RETURNING id`,
   );
   const range = replaceYear === undefined ? null : yearRange(replaceYear);
@@ -304,6 +304,7 @@ export async function createSessions(
         s.bonus ?? null,
         s.notes ?? null,
         s.isPublic ? 1 : 0,
+        s.tableNumber ?? null,
       ),
     ),
   ]);
@@ -318,6 +319,7 @@ export async function createSessions(
 const SESSION_COLUMNS = {
   date: "date",
   game: "game",
+  tableNumber: "table_number",
   featureBet: "feature_bet",
   buyInCents: "buy_in_cents",
   colorUpCents: "color_up_cents",

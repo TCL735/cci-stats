@@ -4,7 +4,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PublicMedia, SeasonResponse } from "../../shared/schema";
 import { routes } from "../router";
-import { defined, season2025, tenTon } from "../test/fixtures";
+import { defined, season2025, session, tenTon } from "../test/fixtures";
 
 // ECharts needs a real canvas; the chart has its own option-level tests.
 vi.mock("../features/season/SeasonChart", () => ({
@@ -103,19 +103,78 @@ describe("season page", () => {
 
     expect(await screen.findByRole("heading", { name: "Ten Ton is Number 1" })).toBeInTheDocument();
     expect(
-      screen.getByText(/chart: Running win\/loss for 2025: \+\$8,525 over 2 trips/),
+      screen.getByText(/chart: Running win\/loss for 2025: \+\$8,525 over 2 sessions/),
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "2024" })).toHaveAttribute("href", "/ten-ton/2024");
 
-    // Notes are optional and present this season, so the column shows; unused ones don't.
+    // Optional columns show only when used: there are notes this season, but no crew.
     const table = screen.getByRole("table");
-    expect(within(table).getByRole("columnheader", { name: "Notes" })).toBeInTheDocument();
     expect(within(table).queryByRole("columnheader", { name: "Crew" })).toBeNull();
-    // User text is rendered as text, never as HTML.
-    expect(within(table).getByText("<b>lukewarm</b> table")).toBeInTheDocument();
+    // The notes aren't a column off to the right: each sits on a line under its session's row,
+    // across the table. User text is rendered as text, never as HTML.
+    expect(within(table).queryByRole("columnheader", { name: "Notes" })).toBeNull();
+    const notes = within(table).getByText("<b>lukewarm</b> table");
+    const columns = within(table).getAllByRole("columnheader").length;
+    expect(notes.closest("td")).toHaveAttribute("colspan", String(columns - 1)); // all but the date
+    expect(notes.closest("p")).toHaveTextContent(/^Notes<b>lukewarm<\/b> table$/);
+    // On a phone, each session is a card, and the notes are one of its lines.
+    const cards = screen.getAllByRole("listitem");
+    expect(within(defined(cards[0], "newest card")).getByText("Notes").tagName).toBe("DT");
+    expect(
+      within(defined(cards[0], "newest card")).getByText("<b>lukewarm</b> table").tagName,
+    ).toBe("DD");
     // Newest trip first.
     const firstBody = defined(within(table).getAllByRole("rowgroup")[1], "first trip");
     expect(within(firstBody).getByText("Jan 19, 2025")).toBeInTheDocument();
+  });
+
+  it("talks in sessions, not trips, and keeps the table's headings short", async () => {
+    const season: SeasonResponse = {
+      ...season2025,
+      sessions: [
+        ...season2025.sessions,
+        // A second session on Jan 19: the best and worst are single sessions, not days.
+        session({
+          date: "2025-01-19",
+          tableNumber: "252",
+          floorGrade: "A+",
+          buyInCents: 100_000,
+          colorUpCents: 50_000,
+        }),
+      ],
+    };
+    mockApi({ "/api/personas/ten-ton/seasons/2025": season });
+    renderAt("/ten-ton/2025");
+    await screen.findByRole("heading", { name: "Ten Ton is Number 1" });
+
+    const tile = (label: string) => defined(screen.getByText(label).nextElementSibling, label);
+    expect(screen.queryByText("Trips")).toBeNull();
+    expect(tile("Best session")).toHaveTextContent("+$11,025Jan 17, 2025");
+    expect(tile("Worst session")).toHaveTextContent("-$2,500Jan 19, 2025");
+    expect(screen.queryByText(/best trip|worst trip/i)).toBeNull();
+
+    const table = screen.getByRole("table");
+    const headings = within(table)
+      .getAllByRole("columnheader")
+      .map((th) => th.textContent);
+    expect(headings).toEqual([
+      "Date",
+      "Location",
+      "Program",
+      "Game",
+      "Table #",
+      "Buy in",
+      "Color up",
+      "Win loss",
+      "Floor box",
+    ]);
+    expect(within(table).getByRole("cell", { name: "252" })).toBeInTheDocument();
+    // The color-up amount is plain white like the buy-in; only the win/loss is colored.
+    const colorUp = within(table).getByRole("cell", { name: "$14,025" });
+    expect(colorUp.querySelector("[class*='text-win'], [class*='text-loss']")).toBeNull();
+    expect(colorUp).not.toHaveClass("text-win");
+    // Two sessions on one day: the day's total is labeled as the day's, not a trip's.
+    expect(within(table).getByText(/^Day:/)).toBeInTheDocument();
   });
 
   it("redirects a persona link to its latest season", async () => {
@@ -156,11 +215,11 @@ describe("photos and videos on a season page", () => {
     sessions: season2025.sessions.map((s, i) => (i === 0 ? { ...s, media: [photo, video] } : s)),
   };
 
-  it("opens a session's photos and videos from the Proof column", async () => {
+  it("opens a session's photos and videos from the Session pics column", async () => {
     mockApi({ "/api/personas/ten-ton/seasons/2025": withProof });
     renderAt("/ten-ton/2025");
     const table = await screen.findByRole("table");
-    expect(within(table).getByRole("columnheader", { name: "Proof" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Session pics" })).toBeInTheDocument();
     const proof = within(table).getByRole("button", { name: "1 photo and 1 video" });
     fireEvent.click(proof);
 
@@ -183,10 +242,10 @@ describe("photos and videos on a season page", () => {
     expect(proof).toHaveFocus(); // back where they were
   });
 
-  it("has no Proof column when no session has any", async () => {
+  it("has no Session pics column when no session has any", async () => {
     mockApi({ "/api/personas/ten-ton/seasons/2025": season2025 });
     renderAt("/ten-ton/2025");
     const table = await screen.findByRole("table");
-    expect(within(table).queryByRole("columnheader", { name: "Proof" })).toBeNull();
+    expect(within(table).queryByRole("columnheader", { name: "Session pics" })).toBeNull();
   });
 });

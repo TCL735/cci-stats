@@ -63,21 +63,20 @@ describe("season math", () => {
     expect(seasonStats(sessions)).toEqual({
       netCents: (11_025 - 14_922) * 100,
       buyInCents: 20_500 * 100,
-      trips: 3,
       sessions: 4,
       winningSessions: 1,
       losingSessions: 2,
-      bestTrip: { date: "2025-01-17", netCents: 1_102_500 },
-      worstTrip: { date: "2025-02-01", netCents: -1_492_200 },
+      bestSession: { date: "2025-01-17", netCents: 1_102_500 },
+      // The worst single session, not the worst day (that day had two losing sessions).
+      worstSession: { date: "2025-02-01", netCents: -994_500 },
     });
   });
 
   it("handles an empty season", () => {
     expect(seasonStats([])).toMatchObject({
       netCents: 0,
-      trips: 0,
-      bestTrip: null,
-      worstTrip: null,
+      bestSession: null,
+      worstSession: null,
     });
   });
 });

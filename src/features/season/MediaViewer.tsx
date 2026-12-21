@@ -1,4 +1,4 @@
-// A session's photos and videos on the public site: a "Proof" button in the sessions table
+// A session's photos and videos on the public site: a button in the "Session pics" column
 // opens them full screen, one at a time, with when each was taken.
 //
 // Uses a native <dialog> opened with showModal(): the browser traps focus inside it, closes
@@ -45,7 +45,7 @@ function CameraIcon() {
   return (
     <svg
       viewBox="0 0 24 24"
-      className="h-4 w-4 shrink-0"
+      className="mt-0.5 h-4 w-4 shrink-0"
       fill="none"
       stroke="currentColor"
       strokeWidth="2"
@@ -57,18 +57,39 @@ function CameraIcon() {
   );
 }
 
-/** "1 photo and 1 video", as a button that opens them. */
-export function ProofButton({ session }: { session: SeasonSession }) {
+/**
+ * "1 photo and 1 video", as a button that opens them. `stacked` puts the photos and the
+ * videos on lines of their own ("1 photo" over "1 video"), to keep a table column narrow.
+ */
+export function ProofButton({
+  session,
+  stacked = false,
+}: {
+  session: SeasonSession;
+  stacked?: boolean;
+}) {
   const open = useContext(OpenMedia);
   if (session.media.length === 0) return <>—</>;
+  const description = describeMedia(session.media);
   return (
     <button
       type="button"
       onClick={(event) => open(session, event.currentTarget)}
-      className="inline-flex items-center gap-1.5 whitespace-nowrap text-gold underline-offset-2 hover:text-white hover:underline"
+      aria-label={stacked ? description : undefined}
+      className="inline-flex items-start gap-1.5 text-left text-gold underline-offset-2 hover:text-white hover:underline"
     >
       <CameraIcon />
-      {describeMedia(session.media)}
+      {stacked ? (
+        <span aria-hidden="true">
+          {description.split(" and ").map((part) => (
+            <span key={part} className="block whitespace-nowrap">
+              {part}
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className="whitespace-nowrap">{description}</span>
+      )}
     </button>
   );
 }

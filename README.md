@@ -91,9 +91,10 @@ deploying.
   persona, or one person can manage several alter egos. Admins (`ADMIN_EMAILS`) manage everything.
 - **venues**: casinos and their rewards programs.
 - **site_text**: text admins edit in the portal; for now the home page's introduction.
-- **sessions**: one sitting: date, venue, game, buy-in, color-up and optional details (feature
-  bet, hours, crew, dealer and floor grades, bonus, notes). Win/loss is always computed as
-  color-up minus buy-in. A **trip** is all of a persona's sessions on one date.
+- **sessions**: one sitting: date, venue, game, buy-in, color-up and optional details (table
+  number, feature bet, hours, crew, dealer and floor grades, bonus, notes). Win/loss is always
+  computed as color-up minus buy-in. The code calls all of a persona's sessions on one date a
+  **trip** (one point on the chart); the site itself only talks about sessions and days.
 - **session_media**: a session's photos and videos (up to 10), as proof. The files are in the
   storage bucket; each row has the file's random id, type, size, when it was taken and its order.
   A session can't be deleted while it has rows here (the foreign key refuses), so no delete
@@ -174,7 +175,8 @@ cloudflared access curl https://cci.vegas/api/admin/me
 `cci.vegas/admin` is where trackers are kept up to date. It's built for a phone at the table:
 
 - **Log a session**: pick the tracker, date (today by default), location (with a warning for
-  likely typos like "Ceasars"), game, buy-in and color-up in dollars. Optional details are
+  likely typos like "Ceasars"), game, table number (optional: "252" or "corner table"),
+  buy-in and color-up in dollars. Optional details are
   folded away. Photos or videos can be added as proof; they upload once the session is saved.
   After saving it shows that day's and the season's totals. What's typed is kept on the device
   until it's saved, so an expired sign-in never loses an entry (picked files must be picked
@@ -217,8 +219,8 @@ stored in the file and keeps the time it was taken. The portal shows the upload 
 once uploads are set up (`MEDIA_BUCKET_URL` and the storage key). The bucket is
 `cci-vegas-media` on DreamObjects (`https://s3.us-east-005.dream.io/cci-vegas-media`).
 
-**On the public site,** a season's sessions table gets a **Proof** column ("1 photo and 1
-video") whenever a session has any. It opens them full screen, one at a time, with when each
+**On the public site,** a season's sessions table gets a **Session pics** column ("1 photo and
+1 video") whenever a session has any. It opens them full screen, one at a time, with when each
 was taken; Escape, the Close button or a tap outside closes it
 (`src/features/season/MediaViewer.tsx`).
 

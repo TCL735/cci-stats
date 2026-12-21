@@ -10,6 +10,7 @@ export function session(overrides: Partial<SeasonSession> = {}): SeasonSession {
     venue: "Aria",
     rewardsProgram: "MGM",
     game: "$25 Crapless",
+    tableNumber: null,
     featureBet: null,
     buyInCents: 300_000,
     colorUpCents: 1_402_500,

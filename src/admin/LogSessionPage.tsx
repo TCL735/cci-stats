@@ -293,7 +293,7 @@ function UploadStatus({ queue, sessionId }: { queue: UploadQueue; sessionId: num
   );
 }
 
-/** What the new session did to its trip and season, once the season's sessions arrive. */
+/** What the new session did to its day and season, once the season's sessions arrive. */
 function SavedSummary({ saved, sessions }: { saved: Saved; sessions: AdminSession[] }) {
   const { session, trackerName } = saved;
   const year = yearOf(session.date);
@@ -319,8 +319,8 @@ function SavedSummary({ saved, sessions }: { saved: Saved; sessions: AdminSessio
           </dd>
           <dt className="font-semibold text-gold">{year} season</dt>
           <dd className="m-0">
-            <Money cents={stats.netCents} signed className="font-bold" /> over {stats.trips}{" "}
-            {stats.trips === 1 ? "trip" : "trips"}
+            <Money cents={stats.netCents} signed className="font-bold" /> over {stats.sessions}{" "}
+            {stats.sessions === 1 ? "session" : "sessions"}
           </dd>
         </dl>
       )}

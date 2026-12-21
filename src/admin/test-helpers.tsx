@@ -36,6 +36,7 @@ export function savedSession(overrides: Partial<AdminSession> = {}): AdminSessio
     venue: "Aria",
     rewardsProgram: "MGM",
     game: "$25 Craps",
+    tableNumber: null,
     featureBet: null,
     buyInCents: 100_000,
     colorUpCents: 150_000,
